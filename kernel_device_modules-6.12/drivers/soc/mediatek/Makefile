@@ -55,6 +55,11 @@ ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += mtk-scpsys-mt6895.o
 endif
 
+# ares: MT6893-only platform module -- built only when CONFIG_ARES_PLATFORM=y
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-m += mtk-scpsys-mt6893.o
+endif
+
 # xaga: platform module wiring
 obj-m += mtk-socinfo.o
 
