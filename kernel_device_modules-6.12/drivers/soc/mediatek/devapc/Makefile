@@ -66,10 +66,13 @@ device-apc-common-$(CONFIG_DEVAPC_ARCH_MULTI) += devapc-mtk-multi-ao.o
 #device-apc-mt6886-$(CONFIG_DEVAPC_MT6886) += devapc-mt6886.o
 #endif
 #
-#ifneq ($(wildcard $(src)/devapc-mt6893.c),)
-#obj-$(CONFIG_DEVAPC_MT6893) += device-apc-mt6893.o
-#device-apc-mt6893-$(CONFIG_DEVAPC_MT6893) += devapc-mt6893.o
-#endif
+# ares: MT6893-only -- built only when CONFIG_ARES_PLATFORM=y
+ifneq ($(wildcard $(src)/devapc-mt6893.c),)
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-$(CONFIG_DEVAPC_MT6893) += device-apc-mt6893.o
+device-apc-mt6893-$(CONFIG_DEVAPC_MT6893) += devapc-mt6893.o
+endif
+endif
 #
 # xaga: MT6895-only -- skipped when CONFIG_ARES_PLATFORM=y
 #ifneq ($(wildcard $(src)/devapc-mt6895.c),)

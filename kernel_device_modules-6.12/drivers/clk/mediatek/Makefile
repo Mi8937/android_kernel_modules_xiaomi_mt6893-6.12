@@ -462,3 +462,37 @@ obj-m += clk-mt6895-peri.o
 # xaga: platform module wiring
 obj-m += clk-mt6895-vcodec.o
 endif # !CONFIG_ARES_PLATFORM
+
+# ares: MT6893-only platform modules -- built only when CONFIG_ARES_PLATFORM=y.
+# 恢复自本文件里被注释的 mt6893 段 (alps BUILD.bazel; OPPO 走 bazel, Kbuild 行被注释).
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-m += clk-mt6893.o
+obj-m += clk-mt6893-pg.o
+obj-m += clk-mt6893-apu0.o
+obj-m += clk-mt6893-apu1.o
+obj-m += clk-mt6893-apu2.o
+obj-m += clk-mt6893-apuv.o
+obj-m += clk-mt6893-apuc.o
+obj-m += clk-mt6893-apum0.o
+obj-m += clk-mt6893-apum1.o
+obj-m += clk-mt6893-audsys.o
+obj-m += clk-mt6893-cam_m.o
+obj-m += clk-mt6893-cam_ra.o
+obj-m += clk-mt6893-cam_rb.o
+obj-m += clk-mt6893-cam_rc.o
+obj-m += clk-mt6893-imgsys1.o
+obj-m += clk-mt6893-imgsys2.o
+obj-m += clk-mt6893-impc.o
+obj-m += clk-mt6893-impe.o
+obj-m += clk-mt6893-impn.o
+obj-m += clk-mt6893-imps.o
+obj-m += clk-mt6893-ipe.o
+obj-m += clk-mt6893-mdp.o
+obj-m += clk-mt6893-mfgcfg.o
+obj-m += clk-mt6893-mm.o
+obj-m += clk-mt6893-scp_adsp.o
+obj-m += clk-mt6893-vde2.o
+obj-m += clk-mt6893-vde1.o
+obj-m += clk-mt6893-ven2.o
+obj-m += clk-mt6893-ven1.o
+endif # CONFIG_ARES_PLATFORM
