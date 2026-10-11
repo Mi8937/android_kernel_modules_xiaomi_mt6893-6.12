@@ -22,5 +22,10 @@ ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += mmqos-mt6895.o
 endif
 
+# ares: MT6893-only platform module -- built only when CONFIG_ARES_PLATFORM=y
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-m += mmqos-mt6893.o
+endif
+
 # xaga: platform module wiring
 obj-m += mtk-emi.o

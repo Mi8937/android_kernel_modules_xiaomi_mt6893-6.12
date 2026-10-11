@@ -58,3 +58,8 @@ $(obj)/cmdq-util.o: ccflags-y += -Wno-unused-but-set-variable
 ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += cmdq-platform-mt6895.o
 endif
+
+# ares: MT6893-only platform module -- built only when CONFIG_ARES_PLATFORM=y
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-m += cmdq-platform-mt6893.o
+endif
