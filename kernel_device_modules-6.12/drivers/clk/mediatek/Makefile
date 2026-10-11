@@ -419,13 +419,15 @@ $(obj)/clkdbg.o: ccflags-y += -Wno-unused-but-set-variable
 obj-m += clk-bringup.o
 
 # xaga: platform module wiring
+obj-m += clk-disable-unused.o
+
+# xaga: MT6895-only platform modules -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
+# xaga: platform module wiring
 obj-m += clkchk-mt6895.o
 
 # xaga: platform module wiring
 obj-m += clkdbg-mt6895.o
-
-# xaga: platform module wiring
-obj-m += clk-disable-unused.o
 
 # xaga: platform module wiring
 obj-m += clk-fmeter-mt6895.o
@@ -459,3 +461,4 @@ obj-m += clk-mt6895-peri.o
 
 # xaga: platform module wiring
 obj-m += clk-mt6895-vcodec.o
+endif # !CONFIG_ARES_PLATFORM

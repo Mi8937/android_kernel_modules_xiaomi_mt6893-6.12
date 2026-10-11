@@ -71,9 +71,12 @@ device-apc-common-$(CONFIG_DEVAPC_ARCH_MULTI) += devapc-mtk-multi-ao.o
 #device-apc-mt6893-$(CONFIG_DEVAPC_MT6893) += devapc-mt6893.o
 #endif
 #
+# xaga: MT6895-only -- skipped when CONFIG_ARES_PLATFORM=y
 #ifneq ($(wildcard $(src)/devapc-mt6895.c),)
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-$(CONFIG_DEVAPC_MT6895) += device-apc-mt6895.o
 device-apc-mt6895-$(CONFIG_DEVAPC_MT6895) += devapc-mt6895.o
+endif
 #endif
 #
 #ifneq ($(wildcard $(src)/devapc-mt6897.c),)
