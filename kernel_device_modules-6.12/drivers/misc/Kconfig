@@ -7,3 +7,8 @@ config SIMTRAY_STATUS
 	tristate "Xiaomi SIM tray status"
 	help
 	  Say Y here to enable the Xiaomi SIM tray status driver (xiaomi,simtray-status).
+
+config MI_GAMEKEY
+	tristate "xiaomi physical game key"
+	help
+	  xiaomi physical game key, can detect press on the key and key whether pop.
