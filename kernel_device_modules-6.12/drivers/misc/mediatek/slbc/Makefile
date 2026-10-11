@@ -61,3 +61,8 @@ obj-m += slbc_trace.o
 ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += slbc_mt6895.o
 endif
+
+# ares: MT6893-only platform module -- built only when CONFIG_ARES_PLATFORM=y
+ifeq ($(CONFIG_ARES_PLATFORM),y)
+obj-m += slbc_mt6893.o
+endif
