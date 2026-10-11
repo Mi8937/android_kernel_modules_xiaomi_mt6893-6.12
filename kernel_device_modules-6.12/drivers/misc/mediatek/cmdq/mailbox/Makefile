@@ -54,5 +54,7 @@ mtk-cmdq-drv-ext-y := mtk-cmdq-mailbox-ext.o mtk-cmdq-helper-ext.o cmdq-util.o
 # alps-verbatim: cmdq_util_mbrain_buf_rec_latest declares nsec but never reads it
 $(obj)/cmdq-util.o: ccflags-y += -Wno-unused-but-set-variable
 
-# xaga: platform module wiring
+# xaga: MT6895-only platform module -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += cmdq-platform-mt6895.o
+endif
