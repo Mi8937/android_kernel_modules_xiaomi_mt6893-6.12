@@ -141,3 +141,11 @@ config XIAOMI_HWID
 	default y
 	help
 	  Say yes to add support for Xiaomi HWID function interfaces.
+
+config ARES_PLATFORM
+	bool "ARES (MT6893) platform support"
+	default n
+	help
+	  ARES-exclusive platform switch (Redmi K40 Gaming, MT6893 / Dimensity 1200).
+	  Say Y to build the MT6893 platform modules (clk-mt6893*, mtk-scpsys-mt6893,
+	  devapc-mt6893) and skip the XAGA (MT6895) ones. Leave N for XAGA.

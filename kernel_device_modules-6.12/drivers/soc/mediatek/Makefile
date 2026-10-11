@@ -50,8 +50,10 @@ obj-m += mtk-scpsys-bringup.o
 # xaga: platform module wiring
 obj-m += mtk-scpsys.o
 
-# xaga: platform module wiring
+# xaga: MT6895-only platform module -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += mtk-scpsys-mt6895.o
+endif
 
 # xaga: platform module wiring
 obj-m += mtk-socinfo.o
