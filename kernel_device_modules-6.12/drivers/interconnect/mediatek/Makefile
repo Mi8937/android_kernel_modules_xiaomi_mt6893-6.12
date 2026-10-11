@@ -17,8 +17,10 @@ obj-m += mmqos-common.o
 mmqos-common-y := mmqos-mtk.o mmqos-hrt.o mmqos-test.o
 mmqos-common-$(CONFIG_MTK_MMQOS_VCP) += mmqos-vcp.o mmqos-mmup.o
 
-# xaga: platform module wiring
+# xaga: MT6895-only platform module -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += mmqos-mt6895.o
+endif
 
 # xaga: platform module wiring
 obj-m += mtk-emi.o

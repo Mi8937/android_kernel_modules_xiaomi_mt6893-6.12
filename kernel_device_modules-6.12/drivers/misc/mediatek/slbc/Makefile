@@ -32,7 +32,9 @@ mtk_slbc-y += slbc.o
 endif
 
 ifneq ($(wildcard $(src)/slbc_mt6895.c),)
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-${CONFIG_MTK_SLBC_MT6895} += slbc_mt6895.o
+endif
 endif
 
 ifneq ($(wildcard $(src)/slbc_mt6991.c),)
@@ -55,5 +57,7 @@ obj-m += slbc_ipi.o
 # xaga: platform module wiring (slbc_trace exports slbc_trace_rec_write for slbc_ipi)
 obj-m += slbc_trace.o
 
-# xaga: platform module wiring
+# xaga: MT6895-only platform module -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += slbc_mt6895.o
+endif
