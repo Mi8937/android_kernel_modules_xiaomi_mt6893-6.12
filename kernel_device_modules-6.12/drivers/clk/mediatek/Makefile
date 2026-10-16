@@ -467,7 +467,15 @@ endif # !CONFIG_ARES_PLATFORM
 # 恢复自本文件里被注释的 mt6893 段 (alps BUILD.bazel; OPPO 走 bazel, Kbuild 行被注释).
 ifeq ($(CONFIG_ARES_PLATFORM),y)
 obj-m += clk-mt6893.o
-obj-m += clk-mt6893-pg.o
+# NOTE: clk-mt6893-pg.o is deliberately NOT built.  Its source is stale:
+# clk-mt6893-pg.c calls get_all_provider_clks() with no argument, while
+# 6.12's clkchk.h declares it as (bool is_internal) ->
+#   clkchk.h:133: error: conflicting types for 'get_all_provider_clks'
+# It is the clock-gate provider for the clkchk/clkdbg debugfs debug
+# infrastructure, which the MT6893 set does not build either, and
+# xaga's MT6895 block has no -pg module at all.  Nothing else in the
+# clk-mt6893* set references provider_clk/clkchk, so dropping it
+# leaves no unresolved symbols.
 obj-m += clk-mt6893-apu0.o
 obj-m += clk-mt6893-apu1.o
 obj-m += clk-mt6893-apu2.o
