@@ -90,6 +90,17 @@
 		io-channel-names = "thermistor-ch2";
 	};
 
+	/* ares: ported from the 4.19 Xiaomi ares tree (mt6893.dts:3684).
+	 * ares.dtbo references &tboard_thermistor6; without this node the
+	 * whole overlay fails to apply (FDT_ERR_NOTFOUND).  Same style as
+	 * tboard_thermistor1-3 above.
+	 */
+	tboard_thermistor6: thermal-sensor6 {
+		compatible = "mediatek,mtboard-thermistor6";
+		io-channels = <&auxadc 3>;
+		io-channel-names = "thermistor-ch3";
+	};
+
 	pbm: pbm {
 		compatible = "mediatek,pbm";
 	};
