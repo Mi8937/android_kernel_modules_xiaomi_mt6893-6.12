@@ -14,8 +14,102 @@
 #   4. DTS             mt6893.dtb (SoC base) + ares.dtbo (board overlay)
 #   5. stage           llvm-strip --strip-debug, install into the BOOT RAMDISK
 #                      at lib/modules/, depmod, dependency-ordered modules.load
-#   6. bootdir         copy Image.gz / mt6893.dtb / ares.dtbo into $BOOT_DIR and
+#   6. bootdir         copy Image / mt6893.dtb / ares.dtbo into $BOOT_DIR and
 #                      regenerate $BOOT_DIR/ramdisk.cpio so TIK5 repacks boot.img
+#
+# ---------------------------------------------------------------------------
+# BUILD LOGS  (this is the part that used to bite)
+# ---------------------------------------------------------------------------
+# Every step runs with its stdout+stderr captured to $WORK/<step>.log, and the
+# script no longer dies silently:
+#
+#   * the log directory is printed at startup and symlinked to a stable path,
+#     so "where is the log" is always answered by  ls /tmp/ares_build_last
+#   * the build output is STREAMED LIVE by default (tee); -q/--quiet silences
+#     the terminal and keeps only the log file
+#   * after every step the terminal shows   ok  <step>  (log: <file>, N lines)
+#   * on failure the failing step's log is dumped automatically - a red banner,
+#     the matching error lines, then the last LOG_TAIL lines, then the path
+#   * an EXIT trap catches failures that happen outside a make step (python,
+#     cpio, cp ...) and still dumps the log
+#
+#   -q, --quiet    only log to file, print nothing but the step banners
+#   --log-tail=N   lines of context dumped on failure   (default 80)
+#   --err-lines=N  max "error line" matches printed      (default 40)
+#   --log-dir=DIR  use DIR instead of a fresh mktemp dir
+#   --clean-logs   delete previous /tmp/ares_build.* log dirs first
+#
+# ---------------------------------------------------------------------------
+# CLEANING  (default: DO NOT clean - incremental builds)
+# ---------------------------------------------------------------------------
+# The build is incremental by default: $OUT and the module tree's .o/.ko are
+# left alone, so a re-run only rebuilds what changed.  Wiping is explicit:
+#
+#   --clean        rm -rf $OUT + strip .o/.ko/*.mod* from the module tree
+#   --clean-all    --clean + --clean-logs
+#   --clean-logs   purge old /tmp/ares_build.* log dirs (keeps the current one)
+#
+# --no-clean is accepted as a no-op (it is the default now).
+
+# ---------------------------------------------------------------------------
+# DTS: which base DTB does ares.dtbo belong to?
+# ---------------------------------------------------------------------------
+# fdtoverlay resolves an overlay's __fixups__ against the base's __symbols__.
+# ares.dtbo needs 60 labels.  Checked against two bases:
+#
+#   freshly built mt6893.dtb (this tree's OPPO mt6893.dts base)
+#       -> 3 labels MISSING: bat_gm30, mt6360_pmu, tboard_thermistor6
+#          (OPPO's mt6893.dts does not define tboard_thermistor6, and its
+#           bat_setting/mt6893_battery_prop.dtsi has no bat_gm30 label)
+#   the device's own base, $BOOT_DIR/dtb (from the ROM/TWRP boot.img)
+#       -> all 60 present, applies cleanly
+#
+# The Xiaomi 4.19 ares tree confirms it: ITS mt6893.dts defines
+# tboard_thermistor6 and its bat_setting/mt6893_battery_prop.dtsi defines
+# bat_gm30 - i.e. ares.dtbo was written against the Xiaomi base, not OPPO's.
+#
+# => boot/dtb must NOT be replaced by this tree's mt6893.dtb; only the overlay
+#    (boot/kernel_dtb) is ours.  The dts step therefore validates the overlay
+#    against BOTH bases, reports the result, and only fails on the built base
+#    when --strict-dts is given.  bootdir only overwrites boot/dtb when the
+#    overlay actually applies onto the freshly built base.
+#
+
+# ---------------------------------------------------------------------------
+# BTF  ("FAILED: load BTF from vmlinux: Invalid argument")
+# ---------------------------------------------------------------------------
+# With pahole 1.25 this build dies at
+#     BTFIDS  vmlinux
+#     Reached the limit of per-CPU variables: 4096
+#     FAILED: load BTF from vmlinux: Invalid argument
+#     make[3]: *** [scripts/Makefile.vmlinux:55: vmlinux] Error 255
+#
+# Cause: dwarves btf_encoder.c keeps per-CPU symbols in a FIXED array
+#     #define MAX_PERCPU_VAR_CNT 4096
+#     struct var_info vars[MAX_PERCPU_VAR_CNT];
+#     ...
+#     if (encoder->percpu.var_cnt == MAX_PERCPU_VAR_CNT) {
+#             fprintf(stderr, "Reached the limit of per-CPU variables: %d\n", MAX_PERCPU_VAR_CNT);
+#             return -1;                       <- aborts BTF encoding
+#     }
+# The MTK vendor kernel has > 4096 per-CPU objects, so the abort happens and
+# the emitted .BTF is invalid -> the next step (resolve_btfids) reports EINVAL.
+#
+# The kernel only passes --skip_encoding_btf_vars for pahole <= 1.21
+# (scripts/Makefile.btf:9-11).  That flag sets encoder->skip_encoding_vars,
+# and btf_encoder__collect_symbols(encoder, !encoder->skip_encoding_vars)
+# then skips the per-CPU collection ENTIRELY -> the cap is never reached.
+#
+# PAHOLE is assigned with "=" in the top-level Makefile, so it can only be
+# overridden from the make command line.  This script therefore generates a
+# tiny wrapper in $WORK and passes PAHOLE=<wrapper> to every make call:
+#
+#     #!/bin/sh
+#     exec /usr/bin/pahole --skip_encoding_btf_vars "$@"
+#
+# BTF is still produced (types, enums, funcs); only VARs are omitted, which
+# is exactly what the kernel does for pahole <= 1.21 anyway.  --no-btf is the
+# fallback: it disables CONFIG_DEBUG_INFO_BTF(_MODULES) instead.
 #
 # ---------------------------------------------------------------------------
 # WHERE THE MODULES GO  (the important part)
@@ -72,13 +166,32 @@
 # warning.  Use --modules-only to iterate on the .ko set without touching
 # the ramdisk.
 #
-# Usage: ./build.sh [--modules-only] [--no-clean] [--vendor]
-#                   [--skip=KERNEL,DTS,STAGE,BOOTDIR,VENDOR]
+# Usage: ./build.sh [--modules-only] [--clean|--clean-all|--clean-logs] [-q]
+#                   [--vendor] [--no-btf] [--strict-dts]
+#                   [--log-tail=N] [--err-lines=N] [--log-dir=DIR]
+#                   [--skip=KERNEL,MODULES,DTS,STAGE,BOOTDIR,VENDOR]
+#
+# Defaults: output is streamed live, previous artifacts are kept (incremental),
+#           BTF is kept (pahole is wrapped with --skip_encoding_btf_vars),
+#           a failing dtbo sanity check is a warning (boot/dtb is then kept).
+#
+# Quick recipes:
+#   ./build.sh                                     # full, incremental, live output
+#   ./build.sh --modules-only                      # config + modules, no ramdisk
+#   ./build.sh -q                                  # quiet (log file only)
+#   ./build.sh --clean                             # wipe out/ first, then build
+#   ./build.sh --clean-all                         # wipe out/ + old logs
+#   ./build.sh --clean-logs                        # just purge old log dirs
+#   ./build.sh --no-btf                            # fallback: no BTF at all
+#   ./build.sh --strict-dts                        # fail if ares.dtbo !~ mt6893.dtb
+#   ./build.sh --skip=MODULES,KERNEL,DTS,STAGE,BOOTDIR   # config only (~10 s)
+#   ls /tmp/ares_build_last                        # logs of the latest run
 #
 # Overridable via env: K M OUT DEVICE BOOT_DIR LLVM_PREFIX JOBS
 #                      KVER USE_CCACHE=1 CONSOLE_APPEND='console=ttyMT0,921600n1'
 #
 set -euo pipefail
+SCRIPT_ARGS=("$@")          # kept for the failure hint in on_exit()
 
 # ---------------------------------------------------------------------------
 # Paths (all overridable; defaults relative to this script's directory)
@@ -100,22 +213,46 @@ KVER="${KVER:-6.12}"                             # major.minor of the K tree
 CONSOLE_APPEND="${CONSOLE_APPEND:-}"             # e.g. console=ttyMT0,921600n1
 
 MODULES_ONLY=0
-SKIP_CLEAN=0
+SKIP_CLEAN=1        # DEFAULT: incremental - keep $OUT and the module tree's .o/.ko
+VERBOSE=1           # DEFAULT: stream the build output live to the terminal
 DO_VENDOR=0
+CLEAN_LOGS=0
+NO_BTF=0            # DEFAULT: keep BTF, but add --skip_encoding_btf_vars via a wrapper
+STRICT_DTS=0        # DEFAULT: a failing fdtoverlay check is a warning, not an error
 SKIP=""
+LOG_TAIL="${LOG_TAIL:-80}"
+ERR_LINES="${ERR_LINES:-40}"
+LOG_DIR_OPT=""
 for arg in "$@"; do
     case "$arg" in
         --modules-only) MODULES_ONLY=1 ;;
-        --no-clean)     SKIP_CLEAN=1 ;;
+        --clean)        SKIP_CLEAN=0 ;;          # explicit wipe
+        --clean-all)    SKIP_CLEAN=0; CLEAN_LOGS=1 ;;
+        --clean-logs)   CLEAN_LOGS=1 ;;
+        --no-clean)     SKIP_CLEAN=1 ;;          # default; kept for compatibility
         --vendor)       DO_VENDOR=1 ;;
+        --no-btf)       NO_BTF=1 ;;              # fallback: disable CONFIG_DEBUG_INFO_BTF
+        --strict-dts)   STRICT_DTS=1 ;;          # make a failing dtbo check fatal
+        -q|--quiet)     VERBOSE=0 ;;
+        -v|--verbose)   VERBOSE=1 ;;             # default
+        --log-tail=*)   LOG_TAIL="${arg#--log-tail=}" ;;
+        --err-lines=*)  ERR_LINES="${arg#--err-lines=}" ;;
+        --log-dir=*)    LOG_DIR_OPT="${arg#--log-dir=}" ;;
         --skip=*)       SKIP=",${arg#--skip=}," ;;   # normalized: ,STAGE,BOOTDIR,
-        --help|-h)      sed -n '2,80p' "$0"; exit 0 ;;
+        --help|-h)      sed -n '2,140p' "$0"; exit 0 ;;
         *) echo "unknown arg: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
 
 DTS_DIR="$M/arch/arm64/boot/dts/mediatek"
-WORK="$(mktemp -d /tmp/ares_build.XXXXXX)"
+if [ -n "$LOG_DIR_OPT" ]; then
+    WORK="$LOG_DIR_OPT"
+    mkdir -p "$WORK"
+else
+    WORK="$(mktemp -d /tmp/ares_build.XXXXXX)"
+fi
+LAST_LOG_LINK="/tmp/ares_build_last"
+ln -sfn "$WORK" "$LAST_LOG_LINK" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
 # Progress: every log() line carries [HH:MM:SS] + (N/7) step counter +
@@ -148,20 +285,133 @@ log() {
 
 log_raw() { echo -e "\033[1;33m[$*]\033[0m"; }
 
-progress_bar() {  # progress_bar <label> <cur> <total>; no-op when not a TTY
-    [ -t 1 ] || return 0
-    local label="$1" cur="$2" total="$3" pct filled bar
-    [ "$total" -gt 0 ] || total=1
-    pct=$(( cur * 100 / total ))
-    filled=$(( pct / 2 ))
-    bar=$(printf '%*s' "$filled" '' | tr ' ' '=')
-    printf '\r\033[K\033[1;36m%s [%-50s] %3d%% (%d/%d)\033[0m' \
-        "$label" "$bar" "$pct" "$cur" "$total"
-}
-
 progress_clear() { [ -t 1 ] && printf '\r\033[K'; return 0; }
 
 skip() { [[ "$SKIP" == *,$1,* ]]; }
+
+# purge_old_logs: delete previous /tmp/ares_build.* log dirs, keep the current
+purge_old_logs() {
+    local d n=0
+    for d in /tmp/ares_build.*; do
+        [ -e "$d" ] || continue
+        [ "$d" = "$WORK" ] && continue
+        rm -rf "$d" && n=$(( n + 1 ))
+    done
+    echo -e "\033[1;33m[purged $n old log dir(s) under /tmp/ares_build.*; kept: $WORK]\033[0m"
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Step logging
+#   CUR_LOG / CUR_STEP track the step being run; DUMPED stops the EXIT trap
+#   from printing the same log twice.
+# ---------------------------------------------------------------------------
+CUR_LOG=""
+CUR_STEP=""
+DUMPED=0
+LAST_LINE=""
+# record the line that triggered set -e, so an early failure can say where
+trap 'LAST_LINE=$LINENO' ERR
+
+# dump_log <logfile> <stepname> <exitcode>
+dump_log() {
+    local f="$1" name="$2" rc="$3" total
+    DUMPED=1
+    total=$(wc -l < "$f" 2>/dev/null || echo 0)
+    {
+        echo
+        printf '\033[1;31m'
+        echo "=================== STEP FAILED: $name (exit $rc) ==================="
+        echo "  log file : $f"
+        echo "  log lines: $total"
+        printf '\033[0m'
+        if grep -qE '(fatal error|error:|Error [0-9]+|\*\*\* |FAILED:|undefined reference|No rule to make|command not found)' "$f" 2>/dev/null; then
+            printf '\033[1;33m--- matching error lines (first %s) ---\033[0m\n' "$ERR_LINES"
+            grep -nE '(fatal error|error:|Error [0-9]+|\*\*\* |FAILED:|undefined reference|No rule to make|command not found)' "$f" 2>/dev/null | head -n "$ERR_LINES"
+            echo
+        fi
+        printf '\033[1;33m--- last %s lines ---\033[0m\n' "$LOG_TAIL"
+        tail -n "$LOG_TAIL" "$f" 2>/dev/null
+        printf '\033[1;33m--- full log: %s ---\033[0m\n' "$f"
+    } >&2
+    return 0
+}
+
+# run_step <logname> <cmd...>   - cmd is a function; streams when VERBOSE
+run_step() {
+    local name="$1"; shift
+    CUR_STEP="$name"; CUR_LOG="$WORK/$name.log"; : > "$CUR_LOG"
+    local rc=0
+    if [ "$VERBOSE" -eq 1 ]; then
+        echo -e "\033[1;90m----- $name: live output (also -> $CUR_LOG) -----\033[0m"
+        set +e
+        "$@" 2>&1 | tee -a "$CUR_LOG"
+        rc=${PIPESTATUS[0]}
+        set -e
+    else
+        set +e
+        "$@" >>"$CUR_LOG" 2>&1
+        rc=$?
+        set -e
+    fi
+    if [ "$rc" -ne 0 ]; then
+        dump_log "$CUR_LOG" "$name" "$rc"
+        exit "$rc"
+    fi
+    printf '\033[1;90m  ok  %-10s (log: %s, %s lines)\033[0m\n' \
+        "$name" "$CUR_LOG" "$(wc -l < "$CUR_LOG")"
+}
+
+# run_step_poll <logname> <counter-fn> <cmd...>  - as run_step, but prints a
+# live counter from <counter-fn> while the command runs (non-verbose only)
+run_step_poll() {
+    local name="$1" counter="$2"; shift 2
+    if [ "$VERBOSE" -eq 1 ]; then
+        run_step "$name" "$@"
+        return
+    fi
+    CUR_STEP="$name"; CUR_LOG="$WORK/$name.log"; : > "$CUR_LOG"
+    set +e
+    "$@" >>"$CUR_LOG" 2>&1 &
+    local pid=$! rc=0
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '\r\033[K\033[1;36m  %s: %s\033[0m' "$name" "$("$counter")"
+        sleep 2
+    done
+    wait "$pid"; rc=$?
+    set -e
+    progress_clear
+    if [ "$rc" -ne 0 ]; then
+        dump_log "$CUR_LOG" "$name" "$rc"
+        exit "$rc"
+    fi
+    printf '\033[1;90m  ok  %-10s (log: %s, %s lines)\033[0m\n' \
+        "$name" "$CUR_LOG" "$(wc -l < "$CUR_LOG")"
+}
+
+# catch failures raised outside run_step (python/cpio/cp/asserts ...)
+on_exit() {
+    local rc=$?
+    set +e
+    if [ "$rc" -ne 0 ] && [ "$DUMPED" -eq 0 ]; then
+        if [ -n "$CUR_LOG" ] && [ -s "$CUR_LOG" ]; then
+            dump_log "$CUR_LOG" "${CUR_STEP:-unknown}" "$rc"
+        else
+            if [ -n "$LAST_LINE" ]; then
+                printf '\033[1;31m=== build failed (exit %s) at %s line %s, before any step log was written ===\033[0m\n' \
+                    "$rc" "${BASH_SOURCE[0]}" "$LAST_LINE" >&2
+            else
+                printf '\033[1;31m=== build failed (exit %s) before any step log was written ===\033[0m\n' \
+                    "$rc" >&2
+            fi
+            printf '\033[1;31m    log dir: %s\033[0m\n' "$WORK" >&2
+            printf '\033[1;31m    for a full trace: bash -x %s %s\033[0m\n' \
+                "${BASH_SOURCE[0]}" "${SCRIPT_ARGS[*]}" >&2
+        fi
+    fi
+    return 0
+}
+trap on_exit EXIT
 
 # ---------------------------------------------------------------------------
 # Locate the OPPO/MTK 6.12 kernel source tree (K)
@@ -213,6 +463,12 @@ preflight() {
     done
     [ -x "$LLVM_PREFIX/bin/clang" ]  || missing+=("clang ($LLVM_PREFIX/bin/clang)")
     [ -x "$LLVM_PREFIX/bin/ld.lld" ] || missing+=("ld.lld ($LLVM_PREFIX/bin/ld.lld)")
+    # host tools the 6.12 build needs; without them the failure is a confusing
+    # "fatal error: 'dwarf.h' file not found" deep inside scripts/
+    if [ ! -f /usr/include/dwarf.h ] && [ ! -f /usr/include/elfutils/libdw.h ]; then
+        log_raw "WARNING: /usr/include/dwarf.h missing -> scripts/gendwarfksyms will fail."
+        log_raw "         fix: apt-get install -y libdw-dev libelf-dev"
+    fi
     if [ ${#missing[@]} -gt 0 ]; then
         echo "ERROR: missing build tools: ${missing[*]}" >&2
         echo "  sudo apt-get install -y bc bison flex cpio python3 kmod" >&2
@@ -237,35 +493,73 @@ preflight() {
         MAKE_CC=(CC="ccache clang" CXX="ccache clang++")
         log_raw "ccache enabled"
     fi
+    # --- BTF: wrap pahole so per-CPU symbol collection is skipped -----------
+    # (see the BTF section in the header for the full explanation)
+    PAHOLE_OPT=()
+    if [ "$NO_BTF" -eq 0 ]; then
+        local real_pahole
+        real_pahole="$(command -v pahole 2>/dev/null || true)"
+        if [ -z "$real_pahole" ]; then
+            log_raw "WARNING: pahole not found -> BTF generation will fail."
+            log_raw "         install it (apt-get install -y dwarves) or pass --no-btf."
+        else
+            cat > "$WORK/pahole" <<WRAPEOF
+#!/bin/sh
+# auto-generated by build.sh: pahole 1.25 has a fixed 4096-entry per-CPU
+# symbol array (dwarves btf_encoder.c MAX_PERCPU_VAR_CNT); skipping VAR
+# encoding skips the collection entirely, so the cap is never reached.
+exec "$real_pahole" --skip_encoding_btf_vars "\$@"
+WRAPEOF
+            chmod +x "$WORK/pahole"
+            PAHOLE_OPT=(PAHOLE="$WORK/pahole")
+            log_raw "pahole: $real_pahole wrapped with --skip_encoding_btf_vars"
+            log_raw "        (avoids 'Reached the limit of per-CPU variables: 4096')"
+        fi
+    fi
     log_raw "device:  $DEVICE"
     log_raw "ramdisk: $RAMDISK_CPIO"
     log_raw "modules -> ramdisk /lib/modules   (init's MODULE_BASE_DIR)"
+    log_raw "logs:    $WORK   (stable path: $LAST_LOG_LINK)"
+    if [ "$VERBOSE" -eq 1 ]; then
+        log_raw "verbose: full build output is streamed live"
+    fi
+    return 0
 }
 
-# ---------------------------------------------------------------------------
-# 1. Clean
-# ---------------------------------------------------------------------------
-clean() {
-    log "1/7 clean $OUT + module tree artifacts"
+# ===========================================================================
+# Step bodies.  They only do the work; the banner + logging is done by the
+# caller (log "..."; run_step <name> <body>).
+# ===========================================================================
+
+body_clean() {
     rm -rf "$OUT" && mkdir -p "$OUT"
     find "$M" \( -name '*.o' -o -name '*.ko' -o -name '*.cmd' -o -name '*.mod*' \
         -o -name 'modules.order' -o -name 'Module.symvers' -o -name '.tmp_versions' \) \
         -exec rm -rf {} + 2>/dev/null || true
 }
 
-# ---------------------------------------------------------------------------
-# 2. Kernel config (gki + mgk + ares fragment)
-# ---------------------------------------------------------------------------
-config() {
-    log "2/7 kernel config (gki_defconfig + mgk_64_k612 + vendor/ares.config)"
-    ( cd "$K" && make "${MAKE_CC[@]}" O="$OUT" ARCH=arm64 LLVM=1 gki_defconfig > "$WORK/config1.log" 2>&1 )
+# --- config -----------------------------------------------------------------
+body_cfg1() {
+    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 gki_defconfig )
+}
+body_cfg_merge() {
     ( cd "$K" && KCONFIG_CONFIG="$OUT/.config" ./scripts/kconfig/merge_config.sh -m \
         "$OUT/.config" \
         "$M/arch/arm64/configs/mgk_64_k612_defconfig" \
-        "$M/arch/arm64/configs/vendor/ares.config" > "$WORK/merge.log" 2>&1 )
+        "$M/arch/arm64/configs/vendor/ares.config" )
+}
+body_cfg2() {
+    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 olddefconfig )
+}
+
+config() {
+    log "2/7 kernel config (gki_defconfig + mgk_64_k612 + vendor/ares.config)"
+    run_step cfg1 body_cfg1
+    run_step cfg_merge body_cfg_merge
     # merge_config -m is only-add, so everything that must be *disabled* has to
     # be fixed up by hand.  Same rationale as xaga (MT6893 is a Cortex-A78/A55
     # ARMv8.2 part with a 5.10-era LK/ATF: no pKVM-capable EL2, no AMU/MTE/SME).
+    CUR_STEP=cfg_sed; CUR_LOG="$WORK/cfg_sed.log"; : > "$CUR_LOG"
     local sedargs=(
         -e 's|^CONFIG_KVM=y|# CONFIG_KVM is not set|'
         -e 's|kvm-arm.mode=protected ||'
@@ -289,100 +583,170 @@ config() {
     if [ -n "$CONSOLE_APPEND" ]; then
         sedargs+=( -e "s|^CONFIG_CMDLINE=\"\\(.*\\)\"\$|CONFIG_CMDLINE=\"\\1 $CONSOLE_APPEND\"|" )
     fi
-    sed -i "${sedargs[@]}" "$OUT/.config"
-    ( cd "$K" && make "${MAKE_CC[@]}" O="$OUT" ARCH=arm64 LLVM=1 olddefconfig > "$WORK/config2.log" 2>&1 )
+    # --no-btf fallback: drop BTF entirely instead of wrapping pahole
+    if [ "$NO_BTF" -eq 1 ]; then
+        sedargs+=(
+            -e 's|^CONFIG_DEBUG_INFO_BTF=y|# CONFIG_DEBUG_INFO_BTF is not set|'
+            -e 's|^CONFIG_DEBUG_INFO_BTF_MODULES=y|# CONFIG_DEBUG_INFO_BTF_MODULES is not set|'
+        )
+    fi
+    sed -i "${sedargs[@]}" "$OUT/.config" 2>>"$CUR_LOG"
+    run_step cfg2 body_cfg2
     sed -i "s|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY=\"$M/certs/mtk_signing_key.pem\"|" "$OUT/.config"
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
-    grep -q '^CONFIG_ARES_PLATFORM=y' "$OUT/.config" \
-        || { echo "ERROR: CONFIG_ARES_PLATFORM missing after merge (is it in ares.config?)" >&2; exit 1; }
+    CUR_STEP=cfg_assert
+    if ! grep -q '^CONFIG_ARES_PLATFORM=y' "$OUT/.config"; then
+        { echo "CONFIG_ARES_PLATFORM is missing from $OUT/.config after merge."
+          echo "check that vendor/ares.config sets CONFIG_ARES_PLATFORM=y and that"
+          echo "drivers/soc/mediatek/Kconfig defines it."
+          grep -n 'ARES_PLATFORM' "$M/arch/arm64/configs/vendor/ares.config" || true
+        } >>"$CUR_LOG" 2>&1
+        dump_log "$CUR_LOG" cfg_assert 1; exit 1
+    fi
     if grep -q 'kvm-arm.mode' "$OUT/.config"; then
-        echo "ERROR: kvm-arm.mode still present after KVM disable" >&2; exit 1
+        echo "kvm-arm.mode still present after KVM disable" >>"$CUR_LOG"
+        dump_log "$CUR_LOG" cfg_assert 1; exit 1
     fi
     for sym in KVM AMU_EXTN MTE EPAN SME BTI E0PD KASAN; do
         if grep -q "^CONFIG_ARM64_${sym}=y" "$OUT/.config" || grep -q "^CONFIG_${sym}=y" "$OUT/.config"; then
-            echo "ERROR: CONFIG_${sym} still enabled after disable" >&2; exit 1
+            echo "CONFIG_${sym} still enabled after disable" >>"$CUR_LOG"
+            grep -n "^CONFIG_.*${sym}" "$OUT/.config" >>"$CUR_LOG" 2>&1 || true
+            dump_log "$CUR_LOG" cfg_assert 1; exit 1
         fi
     done
+    if [ "$NO_BTF" -eq 1 ] && grep -q '^CONFIG_DEBUG_INFO_BTF=y' "$OUT/.config"; then
+        echo "CONFIG_DEBUG_INFO_BTF still enabled after --no-btf" >>"$CUR_LOG"
+        grep -n '^CONFIG_DEBUG_INFO_BTF' "$OUT/.config" >>"$CUR_LOG" 2>&1 || true
+        dump_log "$CUR_LOG" cfg_assert 1; exit 1
+    fi
+    if [ "$NO_BTF" -eq 0 ]; then
+        log_raw "BTF: $(grep '^CONFIG_DEBUG_INFO_BTF=' "$OUT/.config" | head -1) + pahole wrapper"
+    else
+        log_raw "BTF: disabled (--no-btf)"
+    fi
     log_raw "ares platform switch: $(grep '^CONFIG_ARES_PLATFORM=' "$OUT/.config")"
+    log_raw "config asserts passed (log: $CUR_LOG)"
 }
 
-# ---------------------------------------------------------------------------
-# 3. Kernel Image + Image.gz
-# ---------------------------------------------------------------------------
+# --- kernel -----------------------------------------------------------------
+body_kernel() {
+    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 -j"$JOBS" Image )
+    gzip -n -c "$OUT/arch/arm64/boot/Image" > "$OUT/arch/arm64/boot/Image.gz"
+}
+
 kernel() {
     log "3/7 kernel Image + Image.gz"
-    ( cd "$K" && make "${MAKE_CC[@]}" O="$OUT" ARCH=arm64 LLVM=1 -j"$JOBS" Image > "$WORK/kernel.log" 2>&1 )
-    gzip -n -c "$OUT/arch/arm64/boot/Image" > "$OUT/arch/arm64/boot/Image.gz"
+    run_step kernel body_kernel
     ls -la "$OUT/arch/arm64/boot/Image.gz"
 }
 
-# ---------------------------------------------------------------------------
-# 4. Modules: in-tree (Module.symvers) + out-of-tree N x .ko
-# ---------------------------------------------------------------------------
+# --- modules ----------------------------------------------------------------
+body_inmod() {
+    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 -j"$JOBS" modules )
+}
+body_ootmod() {
+    make -C "$K" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 KCONFIG_EXT_PREFIX="$M/" M="$M" \
+        DEVICE_MODULES_PATH="$M" DEVCIE_MODULES_INCLUDE="$INC" \
+        KBUILD_MODPOST_WARN=1 -j"$JOBS" modules
+}
+ko_counter() { printf '%s .ko built' "$(find "$M" -name '*.ko' 2>/dev/null | wc -l)"; }
+
 modules() {
     log "4/7 in-tree modules (refreshes Module.symvers)"
-    ( cd "$K" && make "${MAKE_CC[@]}" O="$OUT" ARCH=arm64 LLVM=1 -j"$JOBS" modules > "$WORK/inmod.log" 2>&1 )
+    run_step inmod body_inmod
 
     log "4b/7 out-of-tree modules (make M=, KBUILD_MODPOST_WARN=1)"
-    local args=( -C "$K" O="$OUT" ARCH=arm64 LLVM=1 KCONFIG_EXT_PREFIX="$M/" M="$M"
-                 DEVICE_MODULES_PATH="$M" DEVCIE_MODULES_INCLUDE="$INC"
-                 KBUILD_MODPOST_WARN=1 -j"$JOBS" modules )
-    if [ -t 1 ]; then
-        make "${args[@]}" > "$WORK/ootmod.log" 2>&1 &
-        local MPID=$! MCUR
-        while kill -0 "$MPID" 2>/dev/null; do
-            MCUR="$(find "$M" -name '*.ko' | wc -l)"
-            printf '\r\033[K\033[1;36mOOT modules built: %s\033[0m' "$MCUR"
-            sleep 2
-        done
-        wait "$MPID"
-        progress_clear
-    else
-        make "${args[@]}" > "$WORK/ootmod.log" 2>&1
-    fi
-    NKO="$(find "$M" -name '*.ko' | wc -l)"
+    run_step_poll ootmod ko_counter body_ootmod
+
+    local nko
+    nko="$(find "$M" -name '*.ko' | wc -l)"
     # xaga hard-coded "-eq 200"; the count is a property of the config, so
     # assert only that something was produced and print the real number.
-    [ "$NKO" -gt 0 ] || { echo "ERROR: no .ko produced (see $WORK/ootmod.log)" >&2; exit 1; }
-    log_raw "out-of-tree modules: $NKO x .ko"
+    if [ "$nko" -le 0 ]; then
+        echo "no .ko produced" >>"$WORK/ootmod.log"
+        dump_log "$WORK/ootmod.log" ootmod 1; exit 1
+    fi
+    log_raw "out-of-tree modules: $nko x .ko"
 }
 
-# ---------------------------------------------------------------------------
-# 5. DTS: SoC base + board overlay, fdtoverlay sanity check
-# ---------------------------------------------------------------------------
-dtc_cpp() {  # dtc_cpp <in.dts> <out.dtb>
+# --- DTS --------------------------------------------------------------------
+dtc_cpp() {  # dtc_cpp <in.dts> <out.dtb>;  stderr goes to $CUR_LOG
     cpp -nostdinc -I"$M/include" -I"$K/include" \
         -I"$M/arch/arm64/boot/dts" -I"$K/arch/arm64/boot/dts" -I. \
-        -undef -D__DTS__ -x assembler-with-cpp "$1" 2>/dev/null \
-    | "$OUT/scripts/dtc/dtc" -@ -I dts -O dtb -o "$2" -
+        -undef -D__DTS__ -x assembler-with-cpp "$1" 2>>"$CUR_LOG" \
+    | "$OUT/scripts/dtc/dtc" -@ -I dts -O dtb -o "$2" - 2>>"$CUR_LOG"
+}
+
+# missing_fixups <base.dtb> <overlay.dtbo> -> labels the overlay needs but the base lacks
+missing_fixups() {
+    local base="$1" ovl="$2" dtc="$OUT/scripts/dtc/dtc"
+    "$dtc" -I dtb -O dts "$ovl"  2>/dev/null \
+        | sed -n '/__fixups__/,/};/p'  | grep -oE '^[[:space:]]+[A-Za-z0-9_,.-]+ =' | tr -d ' =' | sort -u > "$WORK/dts/.fixups"
+    "$dtc" -I dtb -O dts "$base" 2>/dev/null \
+        | sed -n '/__symbols__/,/};/p' | grep -oE '^[[:space:]]+[A-Za-z0-9_,.-]+ =' | tr -d ' =' | sort -u > "$WORK/dts/.symbols"
+    comm -23 "$WORK/dts/.fixups" "$WORK/dts/.symbols"
 }
 
 dts() {
     log "5/7 DTS: mt6893.dtb (SoC base) + ares.dtbo (board overlay)"
+    CUR_STEP=dts; CUR_LOG="$WORK/dts.log"; : > "$CUR_LOG"
     mkdir -p "$WORK/dts" "$OUT/dts"
-    dtc_cpp "$DTS_DIR/mt6893.dts" "$WORK/dts/mt6893.dtb"
-    dtc_cpp "$DTS_DIR/ares.dts"   "$WORK/dts/ares.dtbo"
-    "$OUT/scripts/dtc/fdtoverlay" -i "$WORK/dts/mt6893.dtb" "$WORK/dts/ares.dtbo" \
-        -o "$WORK/dts/apply_ares.dtb" 2>&1 \
-        || { echo "ERROR: fdtoverlay ares failed" >&2; exit 1; }
+    dtc_cpp "$DTS_DIR/mt6893.dts" "$WORK/dts/mt6893.dtb" \
+        || { echo "dtc_cpp mt6893.dts failed" >>"$CUR_LOG"; dump_log "$CUR_LOG" dts $?; exit 1; }
+    dtc_cpp "$DTS_DIR/ares.dts"   "$WORK/dts/ares.dtbo" \
+        || { echo "dtc_cpp ares.dts failed" >>"$CUR_LOG"; dump_log "$CUR_LOG" dts $?; exit 1; }
+
+    # --- sanity check: does ares.dtbo apply onto the base we just built? ----
+    DTS_BASE_OK=0
+    if "$OUT/scripts/dtc/fdtoverlay" -i "$WORK/dts/mt6893.dtb" "$WORK/dts/ares.dtbo" \
+            -o "$WORK/dts/apply_ares.dtb" >>"$CUR_LOG" 2>&1; then
+        DTS_BASE_OK=1
+        log_raw "dtbo check: ares.dtbo applies onto the freshly built mt6893.dtb"
+    else
+        local miss
+        miss="$(missing_fixups "$WORK/dts/mt6893.dtb" "$WORK/dts/ares.dtbo" | tr '\n' ' ')"
+        {
+            echo "fdtoverlay onto the freshly built mt6893.dtb FAILED"
+            echo "  (this base is OPPO's generic mt6893.dts, not the device's)"
+            echo "  labels needed by ares.dtbo but missing here: $miss"
+        } >>"$CUR_LOG"
+        log_raw "WARNING: ares.dtbo does NOT apply onto the freshly built mt6893.dtb"
+        log_raw "         missing labels: ${miss:-<none listed>}"
+    fi
+
+    # --- and onto the device's own base (the one that actually matters) -----
+    DTS_DEV_BASE_OK=0
+    if [ -f "$BOOT_DIR/dtb" ]; then
+        if "$OUT/scripts/dtc/fdtoverlay" -i "$BOOT_DIR/dtb" "$WORK/dts/ares.dtbo" \
+                -o "$WORK/dts/apply_ares_dev.dtb" >>"$CUR_LOG" 2>&1; then
+            DTS_DEV_BASE_OK=1
+            log_raw "dtbo check: ares.dtbo applies onto $BOOT_DIR/dtb (the device base)  [ok]"
+        else
+            local miss2
+            miss2="$(missing_fixups "$BOOT_DIR/dtb" "$WORK/dts/ares.dtbo" | tr '\n' ' ')"
+            echo "fdtoverlay onto $BOOT_DIR/dtb FAILED; missing: $miss2" >>"$CUR_LOG"
+            log_raw "WARNING: ares.dtbo also fails onto $BOOT_DIR/dtb; missing: ${miss2:-<none>}"
+        fi
+    fi
+
+    if [ "$STRICT_DTS" -eq 1 ] && [ "$DTS_BASE_OK" -ne 1 ]; then
+        echo "--strict-dts: aborting because ares.dtbo does not apply onto mt6893.dtb" >>"$CUR_LOG"
+        dump_log "$CUR_LOG" dts 1; exit 1
+    fi
+
     cp "$WORK/dts/mt6893.dtb" "$WORK/dts/ares.dtbo" "$OUT/dts/"
     ls -la "$WORK/dts/"
+    printf '\033[1;90m  ok  %-10s (log: %s, %s lines)\033[0m\n' \
+        "dts" "$CUR_LOG" "$(wc -l < "$CUR_LOG")"
 }
 
-# ---------------------------------------------------------------------------
-# 6. Stage: install the .ko into the BOOT RAMDISK's /lib/modules
-# ---------------------------------------------------------------------------
-# The ramdisk is extracted *inside WSL* (ext4) rather than edited on the
-# DrvFs mount: cpio restores modes/owners from the archive, and repacking
-# from an ext4 dir preserves them.  Editing /mnt/f directly would flatten
-# every mode to the DrvFs default and produce a ramdisk that no longer boots.
-stage() {
-    log "6/7 stage .ko -> boot ramdisk /lib/modules"
+# --- stage ------------------------------------------------------------------
+body_stage() {
     local RD="$WORK/ramdisk"
     rm -rf "$RD"; mkdir -p "$RD"
     ( cd "$RD" && cpio -idm --no-absolute-filenames --quiet < "$RAMDISK_CPIO" )
-    log_raw "ramdisk extracted: $(find "$RD" -mindepth 1 | wc -l) entries"
+    echo "ramdisk extracted: $(find "$RD" -mindepth 1 | wc -l) entries"
 
     local MODDIR="$RD/lib/modules"
     mkdir -p "$MODDIR"
@@ -405,13 +769,13 @@ stage() {
     # 6c. drop DWARF (official vendor modules ship stripped; 130MB -> ~25MB).
     #     keep .symtab + __ksymtab so modinfo/depmod/insmod still work.
     find "$MODDIR" -name '*.ko' -exec "$LLVM_PREFIX/bin/llvm-strip" --strip-debug {} +
-    log_raw "modules staged: $(find "$MODDIR" -maxdepth 1 -name '*.ko' | wc -l) x .ko, $(du -sh "$MODDIR" | cut -f1)"
+    echo "modules staged: $(find "$MODDIR" -maxdepth 1 -name '*.ko' | wc -l) x .ko, $(du -sh "$MODDIR" | cut -f1)"
 
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
     ( cd "$MODDIR"
       rm -rf "$VER"; mkdir -p "$VER" && cp *.ko "$VER/"
-      depmod -b "$RD" "$VER" 2>/dev/null || true
+      depmod -b "$RD" "$VER" 2>&1 || true
       for f in modules.dep modules.alias modules.softdep modules.symbols modules.builtin modules.devname; do
           [ -f "$VER/$f" ] && cp -f "$VER/$f" .
       done
@@ -487,7 +851,8 @@ PYEOF
     # recovery reads modules.load.recovery, not modules.load
     cp -f "$MODDIR/modules.load" "$MODDIR/modules.load.recovery"
 
-    log_raw "modules.load: $(wc -l < "$MODDIR/modules.load") entries (first 8: $(head -8 "$MODDIR/modules.load" | tr '\n' ' '))"
+    echo "modules.load: $(wc -l < "$MODDIR/modules.load") entries"
+    head -20 "$MODDIR/modules.load" | sed 's/^/    /'
 
     # 6h. repack.  Names are stored without a leading "./" to match the
     #     original archive (its first entry is "acct", not "./acct").
@@ -495,8 +860,8 @@ PYEOF
     local new_sz old_sz
     new_sz=$(stat -c %s "$WORK/ramdisk_new.cpio")
     old_sz=$(stat -c %s "$RAMDISK_CPIO")
-    log_raw "ramdisk.cpio: $old_sz -> $new_sz bytes"
-    [ "$new_sz" -gt "$old_sz" ] || log_raw "WARNING: new ramdisk is not larger; modules may be missing"
+    echo "ramdisk.cpio: $old_sz -> $new_sz bytes"
+    [ "$new_sz" -gt "$old_sz" ] || echo "WARNING: new ramdisk is not larger; modules may be missing"
 
     # keep the previous archive, then install the new one
     [ -f "$RAMDISK_CPIO.bak" ] || cp -f "$RAMDISK_CPIO" "$RAMDISK_CPIO.bak"
@@ -511,29 +876,43 @@ PYEOF
     for f in modules.dep modules.alias modules.softdep modules.symbols modules.load modules.load.recovery; do
         [ -f "$MODDIR/$f" ] && cp -f "$MODDIR/$f" "$BOOT_DIR/ramdisk/lib/modules/" || true
     done
-    log_raw "mirrored to $BOOT_DIR/ramdisk/lib/modules"
+    echo "mirrored to $BOOT_DIR/ramdisk/lib/modules"
 }
 
-# ---------------------------------------------------------------------------
-# 7. bootdir: hand the kernel + dtb + ramdisk.cpio back to TIK5
-# ---------------------------------------------------------------------------
-bootdir() {
-    log "7/7 update $BOOT_DIR (kernel / dtb / kernel_dtb) for TIK5"
+stage() {
+    log "6/7 stage .ko -> boot ramdisk /lib/modules"
+    run_step stage body_stage
+}
+
+# --- bootdir ----------------------------------------------------------------
+body_bootdir() {
     # TIK5's boot/ holds the *uncompressed* arm64 Image (its first word is the
     # "b stext" branch, not 1f8b) - TIK5 gzips it itself when it packs boot.img.
     # So hand it Image, not Image.gz.
     cp -f "$OUT/arch/arm64/boot/Image" "$BOOT_DIR/kernel"
-    cp -f "$WORK/dts/mt6893.dtb" "$BOOT_DIR/dtb"          # SoC base DTB
+    # the overlay is ours; the BASE is not (see the DTS section in the header)
     cp -f "$WORK/dts/ares.dtbo"  "$BOOT_DIR/kernel_dtb"   # ARES board overlay
+    if [ "${DTS_BASE_OK:-0}" -eq 1 ]; then
+        cp -f "$WORK/dts/mt6893.dtb" "$BOOT_DIR/dtb"
+        echo "boot/dtb  <- freshly built mt6893.dtb (ares.dtbo applies onto it)"
+    else
+        echo "boot/dtb  LEFT UNCHANGED."
+        echo "  the freshly built mt6893.dtb is missing labels ares.dtbo needs"
+        echo "  (OPPO's generic mt6893 base != the device's base), so shipping it"
+        echo "  would break the overlay at boot.  Keeping the existing $BOOT_DIR/dtb."
+        echo "  pass --strict-dts to make this an error instead."
+    fi
     ls -la "$BOOT_DIR/kernel" "$BOOT_DIR/dtb" "$BOOT_DIR/kernel_dtb" "$BOOT_DIR/ramdisk.cpio"
-    log_raw "repack boot.img with TIK5, then flash boot only."
+    echo "repack boot.img with TIK5, then flash boot only."
 }
 
-# ---------------------------------------------------------------------------
-# Optional: vendor partition route (needs super repack)
-# ---------------------------------------------------------------------------
-vendor() {
-    log "V/7 vendor: install .ko -> $VENDOR_MODULE_DIR + trigger rc"
+bootdir() {
+    log "7/7 update $BOOT_DIR (kernel / dtb / kernel_dtb) for TIK5"
+    run_step bootdir body_bootdir
+}
+
+# --- optional vendor partition route ----------------------------------------
+body_vendor() {
     mkdir -p "$VENDOR_MODULE_DIR"
     find "$WORK/ramdisk/lib/modules" -maxdepth 1 -name '*.ko' -exec cp -f {} "$VENDOR_MODULE_DIR/" \;
     for f in modules.dep modules.alias modules.softdep modules.symbols modules.load; do
@@ -549,22 +928,35 @@ vendor() {
 on early-init
     exec - root -- /vendor/bin/init.insmod.sh /vendor/etc/init.insmod.cfg
 RCEOF
-    log_raw "wrote $VENDOR_INIT_DIR/init.ares.modules.rc + $DEVICE/vendor/etc/init.insmod.cfg"
-    log_raw "NOTE: needs vendor.img -> super.img repack and a super flash"
+    echo "wrote $VENDOR_INIT_DIR/init.ares.modules.rc + $DEVICE/vendor/etc/init.insmod.cfg"
+    echo "NOTE: needs vendor.img -> super.img repack and a super flash"
+}
+
+vendor() {
+    log "V/7 vendor: install .ko -> $VENDOR_MODULE_DIR + trigger rc"
+    run_step vendor body_vendor
 }
 
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 preflight
-[ "$SKIP_CLEAN" -eq 1 ] || clean
+if [ "$CLEAN_LOGS" -eq 1 ]; then
+    purge_old_logs
+fi
+if [ "$SKIP_CLEAN" -eq 1 ]; then
+    log_raw "1/7 clean skipped - incremental build (--clean wipes $OUT, --clean-all also wipes old logs)"
+else
+    log "1/7 clean $OUT + module tree artifacts"
+    run_step clean body_clean
+fi
 if [ "$MODULES_ONLY" -eq 1 ]; then
     config
     modules
 else
     config
     skip KERNEL  || kernel
-    modules
+    skip MODULES || modules
     skip DTS     || dts
     skip STAGE   || stage
     skip BOOTDIR || bootdir
@@ -578,5 +970,6 @@ if [ "$MODULES_ONLY" -eq 0 ]; then
     echo "ramdisk: $(stat -c '%s bytes  %n' "$RAMDISK_CPIO" 2>/dev/null)"
 fi
 BUILD_END_EPOCH="$(date +%s)"
-echo "build log: $WORK (kept for inspection)"
+echo "build logs: $WORK   (stable path: $LAST_LOG_LINK)"
+ls -la "$WORK"/*.log 2>/dev/null | awk '{printf "  %8s  %s\n", $5, $9}'
 echo -e "\033[1;32m[$(fmt_ts)] total build time: $(fmt_dur $(( BUILD_END_EPOCH - BUILD_START_EPOCH )))\033[0m"
