@@ -859,6 +859,16 @@ for before, after in (('xhci-mtk-hcd-v2', 'mtu3'),):
     mods.insert(mods.index(after), before)
 open(p, 'w').write('\n'.join(mods) + '\n')
 PYEOF
+    # 6g-bis. 删掉符号解析不了的模块。
+    #   first-stage init 在非 recovery 模式是 strict 的：任何一个模块加载失败
+    #   -> LOG(FATAL) -> reboot_target=recovery -> 死循环。2026-10-17 的 ramoops
+    #   日志里就是 mtk_bp_thl 缺 ccci_* 之后 13ms 开始 device_shutdown()。
+    #   脚本同时删掉依赖它们的模块（依赖坏了同样加载不了）。
+    if [ -f "$M/scripts/prune_unloadable.py" ]; then
+        run_step prune_modules python3 "$M/scripts/prune_unloadable.py" \
+            "$MODDIR" "$OUT/Module.symvers" --apply
+    fi
+
     # recovery reads modules.load.recovery, not modules.load
     cp -f "$MODDIR/modules.load" "$MODDIR/modules.load.recovery"
 
