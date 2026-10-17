@@ -4,4 +4,4 @@
 #
 
 # xaga: platform module wiring
-obj-$(CONFIG_DEVICE_MODULES_MEDIATEK_WATCHDOG) += mtk_wdt.o
+obj-m += mtk_wdt.o

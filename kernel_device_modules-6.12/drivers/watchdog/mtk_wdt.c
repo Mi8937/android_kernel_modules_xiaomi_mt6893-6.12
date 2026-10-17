@@ -214,46 +214,6 @@ static int mtk_wdt_set_timeout(struct watchdog_device *wdt_dev,
 	return 0;
 }
 
-/* ---------------------------------------------------------------------------
- * ares bringup (r313): 一次性硬件看门狗
- *
- * 问题：设备挂在 logo 不退，softlockup / hung_task 检测器全部无效 ——
- *       要么 CPU 卡在总线读上中断进不来，要么内核其实还活着、只是卡在某个
- *       等待上。没有 reboot 就没有 preloader 窗口，peek 拿不到 ramoops。
- *
- * 做法：bootloader 没开 WDT（WDT_MODE_EN==0），这里主动开一个 31s 超时的
- *       TOPRGU WDT，然后**故意不喂**。
- *
- * ★★ 绝不能 set_bit(WDOG_HW_RUNNING)，也绝不能起喂狗线程：
- *    一旦有人喂，"内核还活着但卡住"这种情况看门狗就永远不会咬。
- *    这正是 r312 初版失败的原因（加了个 5s 喂狗线程）。
- *
- * 效果：arm 之后 31s 无条件复位整个 SoC。TOPRGU 复位是 warm reset，
- *       DRAM 不掉电，ramoops 保留 => bootloop => 可以 peek。
- * ------------------------------------------------------------------------- */
-static void ares_wdt_force_arm(struct watchdog_device *wdt_dev, void __iomem *base)
-{
-	u32 reg;
-
-	/* 31s、不带 pretimeout：避免 dual 模式把真实超时砍成一半 */
-	wdt_dev->pretimeout = 0;
-	wdt_dev->timeout = WDT_MAX_TIMEOUT;
-
-	/* WDT_LENGTH: 单位 512 tick @32kHz，放 bit5 起；T 秒 => (T<<6)<<5 = T<<11 */
-	reg = WDT_LENGTH_TIMEOUT((wdt_dev->timeout) << 6) | WDT_LENGTH_KEY;
-	iowrite32(reg, base + WDT_LENGTH);
-	iowrite32(WDT_RST_RELOAD, base + WDT_RST);
-
-	reg = ioread32(base + WDT_MODE);
-	reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
-	reg |= (WDT_MODE_EN | WDT_MODE_EXRST_EN | WDT_MODE_KEY);
-	iowrite32(reg, base + WDT_MODE);
-
-	pr_info("[wdt] ares ONESHOT arm: timeout=%us mode=%#x length=%#x -- NO KICKER, SoC will reset in %us\n",
-		wdt_dev->timeout, ioread32(base + WDT_MODE),
-		ioread32(base + WDT_LENGTH), wdt_dev->timeout);
-}
-
 static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
@@ -264,8 +224,6 @@ static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
 		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
 		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
-	} else {
-		ares_wdt_force_arm(wdt_dev, wdt_base);
 	}
 }
 
