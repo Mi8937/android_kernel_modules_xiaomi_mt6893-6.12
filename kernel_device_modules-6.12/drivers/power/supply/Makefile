@@ -79,3 +79,10 @@ obj-$(CONFIG_XM_QC_MANAGER) += pmic_voter.o
 
 # xaga: platform module wiring
 obj-m += mt6375-charger.o
+
+# ares: mtk_charger_framework 需要 create_votable(); 提供者 pmic_voter 原来只在
+# XM_PD_MANAGER/XM_QC_MANAGER(都是 xaga 的 CP manager) 打开时才编. ares 两个都没开,
+# 于是 charger_framework 符号缺失 -> first-stage init strict 加载失败 -> 重启进 recovery.
+ifeq ($(CONFIG_XM_PD_MANAGER)$(CONFIG_XM_QC_MANAGER),)
+obj-m += pmic_voter.o
+endif
