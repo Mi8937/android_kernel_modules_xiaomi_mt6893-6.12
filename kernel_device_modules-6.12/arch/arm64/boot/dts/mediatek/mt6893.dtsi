@@ -2791,7 +2791,15 @@ cpus {
 			#address-cells = <2>;
 			#size-cells = <2>;
 			ranges;
-			dr_mode = "otg";
+			/* r319 (ares): 6.12 的 ssusb_role_sw_register() 在 mediatek,clk-mgr
+			 * 存在时会把 default_role 设成 USB_ROLE_NONE，而 dr_mode="otg" 让
+			 * usb_get_role_switch_default_mode() 落到 default 分支，角色被钉死在
+			 * NONE => gadget 永不拉起点 => init 写 UDC 报
+			 * "couldn't find an available UDC or it's busy" => adbd 起不来。
+			 * 改成 peripheral 让 default_role=USB_ROLE_DEVICE，gadget 直接拉起。
+			 * 4.19 侧同一节点也是 otg，但 4.19 的 role_sw_set(NONE) 之后还有
+			 * id/extcon 事件把角色纠正回来，6.12 重构后没有这条路径。 */
+			dr_mode = "peripheral";
 			maximum-speed = "high-speed";
 			mediatek,force-vbus;
 			mediatek,clk-mgr;
