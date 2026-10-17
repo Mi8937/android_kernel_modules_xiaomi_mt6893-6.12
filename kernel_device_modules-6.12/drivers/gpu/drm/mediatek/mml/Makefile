@@ -95,9 +95,12 @@ obj-$(CONFIG_MTK_MML) += mtk-mml-mt6886.o
 mtk-mml-mt6886-objs := mtk-mml-tp-mt6886.o
 endif
 #
+# xaga: MT6895-only -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 ifneq ($(wildcard $(src)/mtk-mml-tp-mt6895.c),)
 obj-$(CONFIG_MTK_MML) += mtk-mml-mt6895.o
 mtk-mml-mt6895-objs := mtk-mml-tp-mt6895.o
+endif
 endif
 #
 ifneq ($(wildcard $(src)/mtk-mml-tp-mt6897.c),)
@@ -125,9 +128,12 @@ obj-$(CONFIG_MTK_MML) += mtk-mml-mt6989.o
 mtk-mml-mt6989-objs := mtk-mml-tp-mt6989.o
 endif
 #
+# not an ares part -- skipped when CONFIG_ARES_PLATFORM=y
+ifneq ($(CONFIG_ARES_PLATFORM),y)
 ifneq ($(wildcard $(src)/mtk-mml-tp-mt6991.c),)
 obj-$(CONFIG_MTK_MML) += mtk-mml-mt6991.o
 mtk-mml-mt6991-objs := mtk-mml-tp-mt6991.o
+endif
 endif
 #
 ifneq ($(wildcard $(src)/mtk-mml-tp-mt6993.c),)

@@ -578,6 +578,10 @@ config() {
         -e 's|^CONFIG_KASAN=y|# CONFIG_KASAN is not set|'
         -e 's|^CONFIG_KASAN_HW_TAGS=y|# CONFIG_KASAN_HW_TAGS is not set|'
         -e 's|^CONFIG_MTK_ECCI_DRIVER=m|# CONFIG_MTK_ECCI_DRIVER is not set|'
+        -e 's|^CONFIG_PINCTRL_MT6895=m|# CONFIG_PINCTRL_MT6895 is not set|'
+        -e 's|^CONFIG_PINCTRL_MT6991=m|# CONFIG_PINCTRL_MT6991 is not set|'
+        -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
+        -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
     )
     # optional console= for bringup (MTK UART); empty by default
     if [ -n "$CONSOLE_APPEND" ]; then
@@ -612,6 +616,13 @@ config() {
         if grep -q "^CONFIG_ARM64_${sym}=y" "$OUT/.config" || grep -q "^CONFIG_${sym}=y" "$OUT/.config"; then
             echo "CONFIG_${sym} still enabled after disable" >>"$CUR_LOG"
             grep -n "^CONFIG_.*${sym}" "$OUT/.config" >>"$CUR_LOG" 2>&1 || true
+            dump_log "$CUR_LOG" cfg_assert 1; exit 1
+        fi
+    done
+    for sym in PINCTRL_MT6895 PINCTRL_MT6991 MTK_GPU_MT6895_SUPPORT MTK_GPU_MT6991_SUPPORT; do
+        if grep -q "^CONFIG_${sym}=" "$OUT/.config"; then
+            echo "CONFIG_${sym} still enabled after disable" >>"$CUR_LOG"
+            grep -n "^CONFIG_${sym}=" "$OUT/.config" >>"$CUR_LOG" 2>&1 || true
             dump_log "$CUR_LOG" cfg_assert 1; exit 1
         fi
     done
