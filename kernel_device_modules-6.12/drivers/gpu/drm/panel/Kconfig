@@ -936,3 +936,18 @@ config DRM_PANEL_AC124_P_B_A0012_CMD_PANEL
 	  DPHY CMD mode FHD Plus 120HZ panel. The panel has a 1080x2412
 	  resolution and uses 30-bits RGB per pixel. It provides a
 	  MIPI DSI interface to host.
+
+config DRM_PANEL_K10_42_02_0A_DSC_CMD
+	tristate "K10 42 02 0A DSC CMD panel (ares)"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	help
+	  Xiaomi ares (Redmi K40 Gaming) panel, 1080x2400 DSC cmd mode.
+	  Ported from the 4.19 ares tree.
+
+config DRM_PANEL_AW2028_BACKLIGHT
+	tristate "Awinic AW2028 backlight / LED bias (ares)"
+	depends on I2C
+	help
+	  AW2028 LED bias driver used as the backlight of the ares panel.
+	  Ported from the 4.19 ares tree.

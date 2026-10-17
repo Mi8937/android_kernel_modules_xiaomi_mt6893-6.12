@@ -29,3 +29,4 @@ obj-m += rt5133-regulator.o
 
 # xaga: platform module wiring
 obj-m += rt6160-regulator.o
+obj-$(CONFIG_REGULATOR_WL2866D) += wl2866d.o
