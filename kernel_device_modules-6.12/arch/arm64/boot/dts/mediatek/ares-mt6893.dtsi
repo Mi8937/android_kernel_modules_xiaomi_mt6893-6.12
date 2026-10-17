@@ -105,7 +105,20 @@ this file is only for attribution of ares
 /*TOUCH end*/
 
 //WL2866D start
+&pio {
+	i2c4_pins: i2c4-pins {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO139__FUNC_SCL4>,
+				 <PINMUX_GPIO140__FUNC_SDA4>;
+			bias-pull-up;
+			drive-strength = <4>;
+		};
+	};
+};
+
 &i2c4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4_pins>;
 	wl2866d1_pm:willsemi,ldo@28 {
 		compatible = "willsemi,wl2866d1";
 		reg = <0x28>;/*slave address*/
