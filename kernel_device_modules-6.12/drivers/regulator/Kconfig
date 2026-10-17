@@ -261,3 +261,10 @@ config DEVICE_MODULES_REGULATOR_RT6160
 
 endif
 
+
+config REGULATOR_WL2866D
+	tristate "Willsemi WL2866D dual LDO"
+	depends on I2C
+	help
+	  WL2866D provides the dvdd/avdd rails of the ares panel and camera.
+	  Ported from the 4.19 ares tree.
