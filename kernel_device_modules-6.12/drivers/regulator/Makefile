@@ -30,3 +30,6 @@ obj-m += rt5133-regulator.o
 # xaga: platform module wiring
 obj-m += rt6160-regulator.o
 obj-$(CONFIG_REGULATOR_WL2866D) += wl2866d.o
+
+# r315 (ares): MT6359P PMIC regulator —— 提供 ldo-vemc 等，UFS/eMMC 的上电依赖
+obj-$(CONFIG_REGULATOR_MT6359P) += mt6359p-regulator.o
