@@ -730,7 +730,7 @@ this file is only for attribution of ares
 	panel1@0 {
 		compatible = "k10_42_02_0a_dsc_cmd,lcm";
 		reg = <0>;
-		dvdd-supply = <&wl2866d1_dvdd2>;
+		dvdd-supply = <&wl2866d2_dvdd2>;
 		te-gpios = <&pio 41 0>;
 		reset-gpios = <&pio 42 0>;
 		mi,esd-err-irq-gpio = <&pio 132 0x2002>;
