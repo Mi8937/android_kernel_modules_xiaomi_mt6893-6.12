@@ -377,6 +377,13 @@ struct mtk_i2c {
 	struct clk *clk_arb;		/* Arbitrator clock for i2c */
 	bool have_pmic;			/* can use i2c pins from PMIC */
 	bool use_push_pull;		/* IO config push-pull mode */
+	/*
+	 * ares: MTK's private driver (drivers/i2c/busses/i2c-mtk.c on 4.19)
+	 * ORs the DT "aed" value (analog glitch filter) into IO_CONFIG.
+	 * The vendor driver here never did, so buses whose DT asks for a
+	 * filter (i2c4 uses aed = 0x1A) ran unfiltered and timed out.
+	 */
+	u32 aed;
 	bool wake_scp_check_en;
 	bool fifo_use_polling;
 	atomic_t clk_count;
@@ -1100,10 +1107,16 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 		mtk_i2c_write(i2c, I2C_CCU_INTR_EN, OFFSET_MCU_INTR);
 
 	/* Set ioconfig */
-	if (i2c->use_push_pull)
+	if (i2c->use_push_pull) {
 		mtk_i2c_write(i2c, I2C_IO_CONFIG_PUSH_PULL, OFFSET_IO_CONFIG);
-	else
-		mtk_i2c_write(i2c, I2C_IO_CONFIG_OPEN_DRAIN, OFFSET_IO_CONFIG);
+	} else {
+		/* ares: apply the DT-provided analog glitch filter (aed) */
+		u32 ioconfig = I2C_IO_CONFIG_OPEN_DRAIN;
+
+		if (i2c->aed)
+			ioconfig |= ((i2c->aed << 4) & (0xfff << 4));
+		mtk_i2c_write(i2c, ioconfig, OFFSET_IO_CONFIG);
+	}
 
 	if (i2c->dev_comp->dcm)
 		mtk_i2c_write(i2c, I2C_DCM_DISABLE, OFFSET_DCM_EN);
@@ -2628,6 +2641,7 @@ static int mtk_i2c_parse_dt(struct device_node *np, struct mtk_i2c *i2c)
 			   i2c->ch_offset_dma, i2c->ctrl_irq_sel, i2c->ctrl_rs_stop);
 	i2c->have_pmic = of_property_read_bool(np, "mediatek,have-pmic");
 	i2c->use_push_pull =
+	of_property_read_u32(np, "aed", &i2c->aed);
 		of_property_read_bool(np, "mediatek,use-push-pull");
 	of_property_read_u32(np, "scl-gpio-id", &i2c->scl_gpio_id);
 	of_property_read_u32(np, "sda-gpio-id", &i2c->sda_gpio_id);

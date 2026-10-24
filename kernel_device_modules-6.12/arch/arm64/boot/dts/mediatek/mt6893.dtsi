@@ -3200,7 +3200,21 @@ cpus {
 			clocks = <&imp_iic_wrap_s_clk CLK_IMPS_AP_I2C4_RO>,
 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA_PS>;
 			clock-names = "main", "dma";
-			clock-div = <1>;
+			/*
+			 * ares: values copied from the 4.19 vendor device tree for
+			 * this exact bus.  clock-div was 1 here, but this controller
+			 * divides the source clock by 5 on the real SoC, so the
+			 * driver computed sample/step counts for a clock 5x too fast
+			 * and every transfer on i2c4 (wl2866d) timed out.
+			 */
+			clock-div = <5>;
+			eh_cfg = <0x40>;
+			pu_cfg = <0xB0>;
+			rsel_cfg = <0xE0>;
+			aed = <0x1A>;
+			scl-gpio-id = <0x8B>;
+			sda-gpio-id = <0x8C>;
+			mediatek,use-open-drain;
 			mediatek,control-rs-stop;
 		};
 
