@@ -116,6 +116,34 @@ this file is only for attribution of ares
 	};
 };
 
+/*
+ * ares: THERE IS NO WL2866D ON i2c4.  The node below is a leftover from the
+ * 4.19 dtsi.  Proof (2026-10-24, 6.12 recovery, 881 s uptime):
+ *
+ *   /sys/devices/virtual/camera_ldo/wl2866d0/status -> fail      (i2c4 @0x28)
+ *   /sys/devices/virtual/camera_ldo/wl2866d1/status -> success   (i2c7 @0x28)
+ *
+ * i.e. a plain one-byte regmap_read on i2c4@0x28 still returns -ETIMEDOUT long
+ * after every clock/regulator/pinctrl has come up: the chip is simply not
+ * wired there.
+ *
+ * The cost is boot time, not cosmetics.  The i2c client is probed when
+ * i2c-mt65xx registers its adapter, i.e. inside first-stage modprobe, and
+ * wl2866d burns 4 x 2.04 s of i2c timeouts on the dead address:
+ *
+ *   [ 4.675] WL2866D failed to get PID rc=-110 (adapter 4 addr 0x28)
+ *   [ 6.723] WL2866D retry 0 rc=-110 val=0xff
+ *   [ 8.771] WL2866D retry 1 rc=-110 val=0xff
+ *   [10.819] WL2866D retry 2 rc=-110 val=0xff
+ *   [11.233] calling  init_module [mediatek_drm_legacy]
+ *   [18.594] ARESDBG kms: enter
+ *
+ * That modprobe loop is synchronous, so every module queued behind
+ * i2c-mt65xx -- the whole DRM stack included -- starts 8.2 s late.
+ *
+ * Keep the node (cust_mt6893_camera.dtsi still references its labels) but
+ * never let it probe.
+ */
 &i2c4 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c4_pins>;
@@ -123,6 +151,7 @@ this file is only for attribution of ares
 		compatible = "willsemi,wl2866d1";
 		reg = <0x28>;/*slave address*/
 		index = <0>;
+		status = "disabled";
 
 		wl2866d1_dvdd1:on,wl2866d1@0{
 			offset = /bits/ 16 <0x0000>;
@@ -730,7 +759,7 @@ this file is only for attribution of ares
 	panel1@0 {
 		compatible = "k10_42_02_0a_dsc_cmd,lcm";
 		reg = <0>;
-		dvdd-supply = <&wl2866d1_dvdd2>;
+		dvdd-supply = <&wl2866d2_dvdd2>;
 		te-gpios = <&pio 41 0>;
 		reset-gpios = <&pio 42 0>;
 		mi,esd-err-irq-gpio = <&pio 132 0x2002>;
