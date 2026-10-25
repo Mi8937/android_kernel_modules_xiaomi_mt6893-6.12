@@ -894,6 +894,17 @@ PYEOF
     mkdir -p "$BOOT_DIR/ramdisk/lib/modules"
     rm -f "$BOOT_DIR/ramdisk/lib/modules"/*.ko "$BOOT_DIR/ramdisk/lib/modules"/modules.* 2>/dev/null || true
     find "$MODDIR" -maxdepth 1 -name '*.ko' -exec cp -f {} "$BOOT_DIR/ramdisk/lib/modules/" \;
+    # tee.ko is built in the kernel tree (CONFIG_TEE=m) but is not part of the
+    # module install tree; optee.ko (MITEE) depends on it.
+    for k in "$(dirname "$0")/out/drivers/tee/tee.ko" \
+             "$(dirname "$0")/kernel_device_modules-6.12/out/drivers/tee/tee.ko" \
+             "$BOOT_DIR/../out/drivers/tee/tee.ko"; do
+        if [ -f "$k" ]; then
+            cp -f "$k" "$BOOT_DIR/ramdisk/lib/modules/"
+            echo "packaged $(basename "$k") from $k"
+            break
+        fi
+    done
     for f in modules.dep modules.alias modules.softdep modules.symbols modules.load modules.load.recovery; do
         [ -f "$MODDIR/$f" ] && cp -f "$MODDIR/$f" "$BOOT_DIR/ramdisk/lib/modules/" || true
     done
