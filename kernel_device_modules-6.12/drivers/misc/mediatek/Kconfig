@@ -487,6 +487,12 @@ config MTK_DEVLINK_FLASH_SUPPORT
 	  Say Y here if you need devlink flash support.
 	  If unsure, say N
 
+config MEDIATEK_COMMON_LEGACY
+    tristate "Compatibility support for older Mediatek blobs"
+    depends on ARCH_MEDIATEK
+    help
+      Say Y here to enable legacy UAPI/ABI compatibility for older proprietary Mediatek blobs.
+
 config MTK_DEVLINK_LOGDUMP_SUPPORT
 	bool "mtk devlink logdump support"
 	help
