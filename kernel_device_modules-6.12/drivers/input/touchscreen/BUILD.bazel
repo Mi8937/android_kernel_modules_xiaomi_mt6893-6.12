@@ -21,3 +21,33 @@ define_mgk_ddk_ko(
         "-I$(DEVICE_MODULES_PATH)/drivers/input/touchscreen/xiaomi",
     ],
 )
+
+define_mgk_ddk_ko(
+    name = "focaltech_touch",
+    srcs = [
+        "focaltech_spi/focaltech_core.c",
+        "focaltech_spi/focaltech_esdcheck.c",
+        "focaltech_spi/focaltech_ex_fun.c",
+        "focaltech_spi/focaltech_ex_mode.c",
+        "focaltech_spi/focaltech_gesture.c",
+        "focaltech_spi/focaltech_flash.c",
+        "focaltech_spi/focaltech_flash/focaltech_upgrade_ft3658u.c",
+        "focaltech_spi/focaltech_point_report_check.c",
+        "focaltech_spi/focaltech_spi.c",
+        "focaltech_spi/focaltech_test/focaltech_test.c",
+        "focaltech_spi/focaltech_test/focaltech_test_ini.c",
+        "focaltech_spi/focaltech_test/supported_ic/focaltech_test_ft3658u.c",
+    ],
+    hdrs = glob([
+        "focaltech_spi/**/*.h",
+        "focaltech_spi/**/*.i",
+    ]),
+    includes = ["focaltech_spi"],
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2/",
+    ],
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/gpu/drm/mediatek/mediatek_v2:mediatek-drm".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/input/touchscreen:xiaomi_touch".format(kernel_version),
+    ],
+)
