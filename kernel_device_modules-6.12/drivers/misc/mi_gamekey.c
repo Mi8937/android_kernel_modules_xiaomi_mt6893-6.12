@@ -11,6 +11,7 @@
 #include <linux/of_address.h>
 #include <linux/of_gpio.h>
 #include <linux/gpio.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/input.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
@@ -134,20 +135,20 @@ static int parse_dt(struct gamekey_core *core)
 	int ret = 0;
 	struct device_node *np = core->dev->of_node;
 
-	core->hw.gpio_info[HALL_LEFT].gpio = of_get_named_gpio_flags(np, "hall_left", 0, NULL);
-	core->hw.gpio_info[HALL_LEFT].flags = GPIOF_DIR_IN;
+	core->hw.gpio_info[HALL_LEFT].gpio = of_get_named_gpio(np, "hall_left", 0);
+	core->hw.gpio_info[HALL_LEFT].flags = GPIOF_IN;
 	core->hw.gpio_info[HALL_LEFT].label = "hall_left";
 
-	core->hw.gpio_info[HALL_RIGHT].gpio = of_get_named_gpio_flags(np, "hall_right", 0, NULL);
-	core->hw.gpio_info[HALL_RIGHT].flags = GPIOF_DIR_IN;
+	core->hw.gpio_info[HALL_RIGHT].gpio = of_get_named_gpio(np, "hall_right", 0);
+	core->hw.gpio_info[HALL_RIGHT].flags = GPIOF_IN;
 	core->hw.gpio_info[HALL_RIGHT].label = "hall_right";
 
-	core->hw.gpio_info[GAMEKEY_LEFT].gpio = of_get_named_gpio_flags(np, "key_left", 0, NULL);
-	core->hw.gpio_info[GAMEKEY_LEFT].flags = GPIOF_DIR_IN;
+	core->hw.gpio_info[GAMEKEY_LEFT].gpio = of_get_named_gpio(np, "key_left", 0);
+	core->hw.gpio_info[GAMEKEY_LEFT].flags = GPIOF_IN;
 	core->hw.gpio_info[GAMEKEY_LEFT].label = "key_left";
 
-	core->hw.gpio_info[GAMEKEY_RIGHT].gpio = of_get_named_gpio_flags(np, "key_right", 0, NULL);
-	core->hw.gpio_info[GAMEKEY_RIGHT].flags = GPIOF_DIR_IN;
+	core->hw.gpio_info[GAMEKEY_RIGHT].gpio = of_get_named_gpio(np, "key_right", 0);
+	core->hw.gpio_info[GAMEKEY_RIGHT].flags = GPIOF_IN;
 	core->hw.gpio_info[GAMEKEY_RIGHT].label = "key_right";
 
 	ret = of_property_read_u32(np, "debounce_time", &core->hw.debounce_time);
@@ -202,27 +203,6 @@ input_reg_err:
 	return ret;
 }
 
-#if 0
-static int set_hardware_debounce(struct gamekey_core *core)
-{
-	struct gpio *gpio_info = core->hw.gpio_info;
-	int i, ret = 0;
-
-	for (i = 0; i < 4; i++, gpio_info++) {
-		ret = gpio_set_debounce(gpio_info->gpio, core->hw.debounce_time);
-		if (ret < 0)
-			goto err_reset;
-	}
-
-	core->hw.hw_debounce = true;
-	pr_info("support hardware debounce");
-	return 0;
-err_reset:
-	while(i--)
-		gpio_set_debounce((--gpio_info)->gpio, 0);
-	return ret;
-}
-#endif
 
 /* This function may sleep
  * @return: negative indicate situation unstable
@@ -410,7 +390,6 @@ static int pinctrl_init(struct gamekey_core *core)
 	return 0;
 
 pinctrl_err:
-	devm_pinctrl_put(core->gamekey_pinctrl);
 	core->gamekey_pinctrl = NULL;
 	return ret;
 }
@@ -418,18 +397,26 @@ pinctrl_err:
 static int gpio_init(struct gamekey_core *core)
 {
 	int ret = 0;
+	int i;
+	int j;
 	struct hw_info *hw = &core->hw;
 
-	ret = gpio_request_array(hw->gpio_info, GPIO_MAX);
-	if (ret) {
-		pr_err("request gpios failed, ret = %d", ret);
-		goto gpio_err;
+	for (i = 0; i < GPIO_MAX; i++) {
+		ret = gpio_request_one(hw->gpio_info[i].gpio,
+				       hw->gpio_info[i].flags,
+				       hw->gpio_info[i].label);
+		if (ret) {
+			pr_err("request gpio %d failed, ret = %d",
+			       hw->gpio_info[i].gpio, ret);
+			for (j = 0; j < i; j++)
+				gpio_free(hw->gpio_info[j].gpio);
+			goto gpio_err;
+		}
 	}
 
-	/*
-	set_hardware_debounce(core);
-	pr_info("hardware debounce: %d", hw->hw_debounce);
-	*/
+	/* No hardware debounce on this platform: detect_gpio_status() settles the
+	 * level in software with a debounce_time re-read.
+	 */
 	hw->hw_debounce = false;
 
 	ret = pinctrl_init(core);
@@ -441,16 +428,15 @@ static int gpio_init(struct gamekey_core *core)
 	ret = pinctrl_select_state(core->gamekey_pinctrl, core->pinctrl_state_active);
 	if (ret) {
 		pr_err("pinctrl select failed, ret = %d", ret);
-		goto pinctrl_select_err;
+		goto pinctrl_init_err;
 	}
 
 	pr_info("gpio init successful");
 	return 0;
 
-pinctrl_select_err:
-	devm_pinctrl_put(core->gamekey_pinctrl);
 pinctrl_init_err:
-	gpio_free_array(hw->gpio_info, GPIO_MAX);
+	for (i = 0; i < GPIO_MAX; i++)
+		gpio_free(hw->gpio_info[i].gpio);
 gpio_err:
 	return ret;
 }
@@ -575,9 +561,10 @@ static int get_status_after_boot(struct gamekey_core *core)
 	return 0;
 }
 
-static int __init gamekey_probe(struct platform_device *pdev)
+static int gamekey_probe(struct platform_device *pdev)
 {
 	int ret = 0;
+	int i;
 	struct gamekey_core *core;
 
 	core = kzalloc(sizeof(*core), GFP_KERNEL);
@@ -631,31 +618,32 @@ misc_err:
 	free_irq(core->hw.hall_r_irq, core);
 	free_irq(core->hw.hall_l_irq, core);
 irq_err:
-	devm_pinctrl_put(core->gamekey_pinctrl);
-	gpio_free_array(core->hw.gpio_info, GPIO_MAX);
+	for (i = 0; i < GPIO_MAX; i++)
+		gpio_free(core->hw.gpio_info[i].gpio);
 gpio_err:
+	/* input_unregister_device() also drops the last reference */
 	input_unregister_device(core->input_dev);
-	input_free_device(core->input_dev);
 input_err:
 	pr_err("ERROR: gamekey probe failed");
 	return ret;
 }
 
-static int __exit gamekey_remove(struct platform_device *pdev)
+static void gamekey_remove(struct platform_device *pdev)
 {
 	struct gamekey_core *core = platform_get_drvdata(pdev);
+	int i;
+
 	misc_deregister(core->misc);
 	free_irq(core->hw.key_l_irq, core);
 	free_irq(core->hw.key_r_irq, core);
 	free_irq(core->hw.hall_r_irq, core);
 	free_irq(core->hw.hall_l_irq, core);
-	devm_pinctrl_put(core->gamekey_pinctrl);
-	gpio_free_array(core->hw.gpio_info, GPIO_MAX);
+	for (i = 0; i < GPIO_MAX; i++)
+		gpio_free(core->hw.gpio_info[i].gpio);
+	/* input_unregister_device() also drops the last reference */
 	input_unregister_device(core->input_dev);
-	input_free_device(core->input_dev);
 
 	pr_info("gamekey remove done");
-	return 0;
 }
 
 static const struct of_device_id dt_match[] = {
@@ -664,14 +652,15 @@ static const struct of_device_id dt_match[] = {
 };
 
 static struct platform_driver gamekey_pdrv = {
+	.probe = gamekey_probe,
+	.remove = gamekey_remove,
 	.driver = {
 		.name = "gamekey",
 		.of_match_table = dt_match,
 	},
-	.remove = __exit_p(gamekey_remove),
 };
 
-module_platform_driver_probe(gamekey_pdrv, gamekey_probe);
+module_platform_driver(gamekey_pdrv);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("xiaomi, jianghao");
