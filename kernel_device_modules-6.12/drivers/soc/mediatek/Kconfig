@@ -137,10 +137,11 @@ config MTK_SOCINFO
 endmenu
 
 config XIAOMI_HWID
-	bool "Xiaomi HWID interface"
+	tristate "Xiaomi HWID interface"
 	default y
 	help
-	  Say yes to add support for Xiaomi HWID function interfaces.
+	  Say yes to add support for Xiaomi HWID function interfaces
+	  (hwversion/hwc parsed from the kernel command line).
 
 config ARES_PLATFORM
 	bool "ARES (MT6893) platform support"

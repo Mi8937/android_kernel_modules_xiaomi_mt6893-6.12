@@ -1,24 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Xiaomi hardware id interface for MediaTek SoCs.
+ *
+ * Parses "hwversion=<product>.<major>.<minor>" and "hwc=<country>" out of the
+ * kernel command line and exports the result to the vendor modules.
+ *
+ * Imported from the 4.19 ares tree (drivers: soc: Import Xiaomi changes).
+ */
 #include <linux/export.h>
-#include <linux/module.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
-#include  <linux/init.h>
-#include <linux/err.h>
-#include <linux/platform_device.h>
-#include <linux/stat.h>
 #include <linux/string.h>
 #include <linux/types.h>
-#include  <soc/mediatek/socinfo.h>
 
-#define TAG "[xiaomi socinfo]: "
-#define HWINFO_CMDLINE "hwversion="
-#define HWCOUNTRY_CMDLINE "hwc="
+#include <soc/mediatek/socinfo.h>
 
-struct socinfo_v0 {
+#define HWID_TAG		"[xiaomi socinfo]: "
+#define HWINFO_CMDLINE		"hwversion="
+#define HWCOUNTRY_CMDLINE	"hwc="
+
+#define HWID_COUNTRY_MAX	16
+
+struct xiaomi_socinfo {
 	int hw_product;
 	int hw_version_major;
 	int hw_version_minor;
-	char country[15+1];
-} socinfo;
+	char country[HWID_COUNTRY_MAX];
+};
+
+static struct xiaomi_socinfo socinfo;
 
 int get_hw_product(void)
 {
@@ -44,41 +54,45 @@ char *get_hw_country(void)
 }
 EXPORT_SYMBOL(get_hw_country);
 
-static inline void socinfo_struct_init(void)
+static void socinfo_struct_init(void)
 {
 	socinfo.hw_product = -1;
 	socinfo.hw_version_major = -1;
 	socinfo.hw_version_minor = -1;
-	memset(socinfo.country, '\0', ARRAY_SIZE(socinfo.country));
-	return;
+	memset(socinfo.country, 0, sizeof(socinfo.country));
 }
 
-int __init socinfo_init(void)
+static int __init socinfo_init(void)
 {
 	char *hwversion_ptr = strstr(saved_command_line, HWINFO_CMDLINE);
 	char *hwcountry_ptr = strstr(saved_command_line, HWCOUNTRY_CMDLINE);
-	int n = 0;
+	int n;
 
 	socinfo_struct_init();
+
 	if (hwversion_ptr) {
-		n = sscanf(hwversion_ptr, HWINFO_CMDLINE"%d.%d.%d", &socinfo.hw_product, &socinfo.hw_version_major, &socinfo.hw_version_minor);
+		n = sscanf(hwversion_ptr, HWINFO_CMDLINE "%d.%d.%d",
+			   &socinfo.hw_product, &socinfo.hw_version_major,
+			   &socinfo.hw_version_minor);
 		if (n == 3) {
-			pr_info("%s hw_product = %d,hw_version_major = %d, hw_version_minor = %d\n", TAG, socinfo.hw_product, socinfo.hw_version_major, socinfo.hw_version_minor);
+			pr_info("%s hw_product = %d, hw_version_major = %d, hw_version_minor = %d\n",
+				HWID_TAG, socinfo.hw_product,
+				socinfo.hw_version_major, socinfo.hw_version_minor);
 		} else {
-			pr_info("%scan not get hwversion info for detail!\n", TAG);
+			pr_info("%s can not get hwversion info for detail!\n",
+				HWID_TAG);
 			socinfo_struct_init();
 		}
-
 	} else {
-		pr_info("%scan not get hwversion info from cmdline\n", TAG);
+		pr_info("%s can not get hwversion info from cmdline\n", HWID_TAG);
 	}
 
 	if (hwcountry_ptr) {
-		sscanf(hwcountry_ptr, HWCOUNTRY_CMDLINE"%s", socinfo.country, sizeof(socinfo.country));
-		socinfo.country[sizeof(socinfo.country) - 1] = '\0';
-		pr_info("%s hwc = %s\n", TAG, socinfo.country);
+		sscanf(hwcountry_ptr, HWCOUNTRY_CMDLINE "%15s", socinfo.country);
+		socinfo.country[HWID_COUNTRY_MAX - 1] = '\0';
+		pr_info("%s hwc = %s\n", HWID_TAG, socinfo.country);
 	} else {
-		pr_info("%scan not get hwcountry info from cmdline\n", TAG);
+		pr_info("%s can not get hwcountry info from cmdline\n", HWID_TAG);
 	}
 
 	return 0;
