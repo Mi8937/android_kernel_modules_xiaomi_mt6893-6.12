@@ -146,11 +146,20 @@ static struct nl_rpmb_send_req nl_rpmb_req;
 
 #define RPMB_NAME "rpmb"
 
+/*
+ * Which TEE userspace talks to.  Set from androidboot.tee_type= on the kernel
+ * command line ("1" == Microtrust/mitee) and defaults to mitee, matching the
+ * 4.19 ares behaviour.  Only influences the RPMB_IOCTL_SOTER_GET_CNT reply
+ * shape: mitee expects a whole frame back, the older path a bare u32.
+ */
+static bool use_mitee = true;
+
 enum ufs_ioctl {
 	RPMB_IOCTL_PROGRAM_KEY_REGION0 = 1,
 	RPMB_IOCTL_WRITE_DATA = 3,
 	RPMB_IOCTL_READ_DATA = 4,
 	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 5,
+	RPMB_IOCTL_SOTER_GET_CNT = 7,
 	RPMB_IOCTL_SOTER_SET_KEY = 9,
 };
 
@@ -2735,6 +2744,14 @@ static int rpmb_soter_put_frame(void __user *arg, const u8 *frame, u32 frame_len
 	return 0;
 }
 
+static int rpmb_soter_put_wc(void __user *arg, u32 wc)
+{
+	if (copy_to_user(arg, &wc, sizeof(wc)))
+		return -EFAULT;
+
+	return 0;
+}
+
 static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
@@ -2786,6 +2803,43 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 		/* Clean sensitive key data */
 		memset(key, 0, sizeof(key));
 		break;
+	case RPMB_IOCTL_SOTER_GET_CNT:
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_SOTER_GET_CNT\n", __func__);
+
+		if (use_mitee) {
+			/*
+			 * Microtrust expects the whole response frame back: it
+			 * carries the nonce/hmac and the write counter that the
+			 * TEE checks before a later write.
+			 */
+			frame = rpmb_soter_get_frame((void __user *)arg,
+						     &frame_len);
+			if (IS_ERR(frame)) {
+				err = PTR_ERR(frame);
+				break;
+			}
+
+			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, NULL, frame);
+			if (err)
+				MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+				    __func__, err);
+			else
+				err = rpmb_soter_put_frame((void __user *)arg,
+							   frame, frame_len);
+
+			kfree(frame);
+		} else {
+			u32 wc = 0;
+
+			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, &wc, NULL);
+			if (err)
+				MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+				    __func__, err);
+			else
+				err = rpmb_soter_put_wc((void __user *)arg, wc);
+		}
+		break;
+
 	case RPMB_IOCTL_SOTER_SET_KEY:
 		/*
 		 * Microtrust ABI: the caller passes a 4-byte little-endian frame
@@ -2907,6 +2961,7 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 	unsigned char *ukey, *udata;
 	u8 *frame;
 	u32 frame_len = 0;
+	u32 wc = 0;
 	struct emmc_rpmb_req rpmb_req;
 	int err = 0;
 
@@ -2975,6 +3030,22 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 			__func__);
 
 		ret = rpmb_req_ioctl_set_key(card, param.keybytes);
+
+		break;
+
+	case RPMB_IOCTL_SOTER_GET_CNT:
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_SOTER_GET_CNT\n", __func__);
+
+		ret = rpmb_req_get_wc_emmc(card, NULL, &wc);
+		if (ret) {
+			MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+			    __func__, ret);
+			goto end;
+		}
+
+		ret = rpmb_soter_put_wc((void __user *)arg, wc);
+		if (ret)
+			goto end;
 
 		break;
 
@@ -3332,6 +3403,22 @@ static int __init rpmb_init(void)
 #endif
 
 	MSG(INFO, "%s start\n", __func__);
+
+	/*
+	 * Pick the RPMB reply shape for RPMB_IOCTL_SOTER_GET_CNT from the TEE
+	 * that the bootloader selected: androidboot.tee_type=1 means
+	 * Microtrust/mitee, anything else the older bare-u32 path.  Default to
+	 * mitee when the parameter is absent, as the 4.19 ares tree did.
+	 */
+	{
+		char *ptr = strstr(saved_command_line, "androidboot.tee_type=");
+
+		if (ptr)
+			use_mitee = (*(ptr + strlen("androidboot.tee_type=")) == '1');
+		else
+			use_mitee = true;
+	}
+	MSG(INFO, "%s, use_mitee is %d\n", __func__, use_mitee);
 
 	alloc_ret = alloc_chrdev_region(&dev, 0, 1, RPMB_NAME);
 
