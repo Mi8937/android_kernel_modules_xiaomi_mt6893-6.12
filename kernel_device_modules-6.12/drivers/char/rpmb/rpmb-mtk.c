@@ -8,6 +8,7 @@
 #include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -150,6 +151,7 @@ enum ufs_ioctl {
 	RPMB_IOCTL_WRITE_DATA = 3,
 	RPMB_IOCTL_READ_DATA = 4,
 	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 5,
+	RPMB_IOCTL_SOTER_SET_KEY = 9,
 };
 
 enum rpmb_region {
@@ -1815,10 +1817,6 @@ int rpmb_req_ioctl_set_key(struct mmc_card *card, u8 *key)
 	struct emmc_rpmb_req rpmb_req;
 	struct s_rpmb *rpmb_frame;
 	int ret;
-	u8 user_key;
-
-	if (get_user(user_key, key))
-		return -EFAULT;
 
 	MSG(INFO, "%s start!!!\n", __func__);
 
@@ -2695,11 +2693,56 @@ static int rpmb_get_key(enum ufs_key_type type, u8 *key)
 	return 0;
 }
 
+/*
+ * Microtrust ("SOTER") frame ABI shared by the UFS and eMMC ioctl paths:
+ * userspace hands over a 4-byte little-endian length followed by that many
+ * bytes of a complete RPMB frame, and gets the response frame written back in
+ * place once the request has been issued.
+ *
+ * The frame is kept in a heap buffer: it is handed to the RPMB engine as the
+ * source (and destination) of a DMA transfer, so it cannot live on the stack.
+ */
+static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
+{
+	u32 size = 0;
+	u8 *frame;
+
+	if (copy_from_user(&size, arg, sizeof(size)))
+		return ERR_PTR(-EFAULT);
+
+	if (size == 0 || size > RPMB_SZ_FRAME)
+		return ERR_PTR(-EINVAL);
+
+	frame = kzalloc(RPMB_SZ_FRAME, GFP_KERNEL);
+	if (!frame)
+		return ERR_PTR(-ENOMEM);
+
+	if (copy_from_user(frame, arg, 4 + size)) {
+		kfree(frame);
+		return ERR_PTR(-EFAULT);
+	}
+
+	*frame_len = size;
+
+	return frame;
+}
+
+static int rpmb_soter_put_frame(void __user *arg, const u8 *frame, u32 frame_len)
+{
+	if (copy_to_user(arg, frame, 4 + frame_len))
+		return -EFAULT;
+
+	return 0;
+}
+
 static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
 	unsigned long n;
 	u8 key[RPMB_KEY_LEN];
+	u8 *frame;
+	u32 frame_len = 0;
+	struct rpmb_data data;
 	struct rpmb_ioc_param param;
 	struct rpmb_dev *rawdev_ufs_rpmb;
 	struct ufs_hba *hba;
@@ -2719,9 +2762,76 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 
 	switch (cmd) {
 	case RPMB_IOCTL_PROGRAM_KEY_REGION0:
-		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_PROGRAM_KEY not support\n",
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_PROGRAM_KEY_REGION0\n",
 		    __func__);
 
+		if (!param.keybytes) {
+			err = -EINVAL;
+			break;
+		}
+
+		n = copy_from_user(key, param.keybytes, RPMB_KEY_LEN);
+		if (n != 0UL) {
+			MSG(ERR, "%s, copy key from user failed: %lx\n",
+			    __func__, n);
+			err = -EFAULT;
+			break;
+		}
+
+		err = _rpmb_req_program_key(RPMB_REGION0, key);
+		if (err)
+			MSG(ERR, "%s, program RPMB key region0 failed(%d)\n",
+			    __func__, err);
+
+		/* Clean sensitive key data */
+		memset(key, 0, sizeof(key));
+		break;
+	case RPMB_IOCTL_SOTER_SET_KEY:
+		/*
+		 * Microtrust ABI: the caller passes a 4-byte little-endian frame
+		 * length followed by a whole RPMB frame, and expects the response
+		 * frame (with the write counter) copied back so that the TEE can
+		 * check it.  The frame content stays under caller control.
+		 */
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			err = PTR_ERR(frame);
+			break;
+		}
+
+		data.ocmd.frames = rpmb_alloc_frames(1);
+		if (data.ocmd.frames == NULL) {
+			err = RPMB_ALLOC_ERROR;
+			kfree(frame);
+			break;
+		}
+
+		data.ocmd.nframes = 1;
+		data.req_type = RPMB_PROGRAM_KEY;
+		data.icmd.nframes = 1;
+		data.icmd.frames = (struct rpmb_frame *)frame;
+
+		err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &data, RPMB_REGION0);
+		if (err)
+			MSG(ERR, "%s: rpmb_cmd_req IO error, ret %d (0x%x)\n",
+			    __func__, err, err);
+
+		/* TEE checks the write counter in the first frame */
+		memcpy(frame, data.ocmd.frames, RPMB_SZ_FRAME);
+
+		if (data.ocmd.frames->result) {
+			MSG(ERR, "%s, result error!!! (%x)\n", __func__,
+			    cpu_to_be16(data.ocmd.frames->result));
+			err = RPMB_RESULT_ERROR;
+		}
+
+		kfree(data.ocmd.frames);
+
+		if (!err)
+			err = rpmb_soter_put_frame((void __user *)arg, frame,
+						   frame_len);
+
+		kfree(frame);
 		break;
 	case RPMB_IOCTL_READ_DATA:
 		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_READ_DATA!!!!\n", __func__);
@@ -2795,6 +2905,9 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 	int ret = 0;
 	struct rpmb_ioc_param param;
 	unsigned char *ukey, *udata;
+	u8 *frame;
+	u32 frame_len = 0;
+	struct emmc_rpmb_req rpmb_req;
 	int err = 0;
 
 	if (!mmc || !mmc->card)
@@ -2863,6 +2976,43 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 
 		ret = rpmb_req_ioctl_set_key(card, param.keybytes);
 
+		break;
+
+	case RPMB_IOCTL_SOTER_SET_KEY:
+		/*
+		 * Microtrust ABI, see rpmb_ioctl_ufs(): whole frame in, response
+		 * frame (write counter) out.
+		 */
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			ret = PTR_ERR(frame);
+			goto end;
+		}
+
+		rpmb_req.type = RPMB_PROGRAM_KEY;
+		rpmb_req.blk_cnt = 1;
+		rpmb_req.data_frame = frame;
+
+		ret = emmc_rpmb_req_handle(card, &rpmb_req);
+		if (ret) {
+			MSG(ERR, "%s, emmc_rpmb_req_handle IO error!!!(%x)\n",
+			    __func__, ret);
+			kfree(frame);
+			goto end;
+		}
+
+		/* the response frame is written back in place by the request */
+		if (((struct s_rpmb *)frame)->result) {
+			MSG(ERR, "%s, result error!!! (%x)\n", __func__,
+			    be16_to_cpu(((struct s_rpmb *)frame)->result));
+			ret = RPMB_RESULT_ERROR;
+			kfree(frame);
+			goto end;
+		}
+
+		ret = rpmb_soter_put_frame((void __user *)arg, frame, frame_len);
+
+		kfree(frame);
 		break;
 
 	case RPMB_IOCTL_READ_DATA:
