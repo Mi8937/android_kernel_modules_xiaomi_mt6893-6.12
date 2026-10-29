@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# ares (Redmi K40 Gaming, MT6893 / MT6359P) power drivers.
+#
+# This is the 4.19 MediaTek/Xiaomi charger and battery framework carried into
+# the 6.12 tree.  The target tree ships an older generation of the same
+# framework in drivers/power/supply/, so the two are kept apart: everything
+# below builds only when ARES_POWER is enabled, and the symbols that would
+# otherwise collide are redirected in mediatek/include/mt-plat/*.h.
+
+menuconfig ARES_POWER
+	tristate "ares (MT6893) charger and battery drivers"
+	default n
+	depends on I2C && REGMAP && IIO
+	help
+	  Enable the Xiaomi power stack used on ares: the 4.19 MTK charger
+	  framework with SwitchCharging2, the bq27z561 fuel gauge, and the
+	  TI BQ2597x / cp_qc30 / usbpd-pm charge pump chain.
+
+if ARES_POWER
+
+config ARES_MTK_CHARGER
+	tristate "ares MTK charger framework (SwitchCharging2)"
+	default y
+	help
+	  The charger state machine that consumes algorithm_name =
+	  "SwitchCharging2" and the enable_vote / enable_cv_step / enable_ffc /
+	  xm_pps_* properties present in the ares device tree.
+
+config ARES_MTK_BATTERY
+	tristate "ares MTK battery and gauge framework"
+	default y
+	help
+	  The GM30 fuel gauge, battery core and recovery logic.
+
+config ARES_TI_GAUGE_BQ27Z561
+	tristate "TI bq27z561 fuel gauge"
+	help
+	  TI bq27z561 gauge, selected on ares through the use-ti-gauge
+	  device-tree property.
+
+config ARES_BQ2597X
+	tristate "TI BQ2597x charge pump"
+	depends on I2C
+	help
+	  BQ2597x div2 charge pump driver.
+
+config ARES_CP_QC30
+	tristate "Xiaomi QC3.0 charge pump policy manager"
+	help
+	  cp_qc30 policy manager, consumes the mi,qc3-* properties.
+
+config ARES_USBPD_PM
+	tristate "Xiaomi PD policy manager"
+	help
+	  usbpd-pm policy manager, consumes the mi,pd-* properties.
+
+config ARES_XMUSB350
+	tristate "Xiaomi xmusb350 charger IC"
+	depends on I2C
+	help
+	  xmusb350 secondary charger and type detection.
+
+endif # ARES_POWER
+
+source "drivers/power/supply/mediatek/battery_ares/Kconfig"
+source "drivers/power/supply/mediatek/charger_ares/Kconfig"

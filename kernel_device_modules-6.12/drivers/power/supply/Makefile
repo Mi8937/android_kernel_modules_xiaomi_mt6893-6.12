@@ -86,3 +86,7 @@ obj-m += mt6375-charger.o
 ifeq ($(CONFIG_XM_PD_MANAGER)$(CONFIG_XM_QC_MANAGER),)
 obj-m += pmic_voter.o
 endif
+
+# ares (MT6893) power stack: 4.19 charger/battery framework and TI charge
+# pumps, gated by CONFIG_ARES_POWER so they build only for ares.
+obj-$(CONFIG_ARES_POWER) += mediatek/

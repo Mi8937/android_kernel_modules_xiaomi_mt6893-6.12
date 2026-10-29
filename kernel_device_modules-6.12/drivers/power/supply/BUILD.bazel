@@ -757,3 +757,146 @@ define_mgk_ddk_ko(
         "-I$(DEVICE_MODULES_PATH)/drivers/power/supply/ufcs",
     ],
 )
+
+# ---------------------------------------------------------------------------
+# ares (MT6893 / MT6359P) power stack
+#
+# The 4.19 charger and battery framework carried into this tree.  It lives
+# under mediatek/ and is gated at the Makefile level by CONFIG_ARES_POWER, so
+# these targets only emit modules when that config is set in ares.config.
+# The symbol collision with the target tree's charger_class/adapter_class is
+# resolved in mediatek/include/mt-plat/*.h by prefixing the ares copies.
+# ---------------------------------------------------------------------------
+
+ARES_POWER_COPTS = [
+    "-I$(DEVICE_MODULES_PATH)/drivers/power/supply/mediatek/include",
+    "-I$(DEVICE_MODULES_PATH)/drivers/power/supply/mediatek/include/mt-plat",
+    "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/typec/tcpc/inc",
+    "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/power_throttling",
+]
+
+define_mgk_ddk_ko(
+    name = "ares_upmu",
+    srcs = [
+        "mediatek/upmu.c",
+    ],
+    hdrs = [
+        "mediatek/include/mt-plat/mtk_auxadc_intf.h",
+        "mediatek/include/mt-plat/upmu_common.h",
+        "mediatek/include/mt-plat/upmu_hw.h",
+    ],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+)
+
+define_mgk_ddk_ko(
+    name = "ares_mtk_charger",
+    srcs = [
+        "mediatek/charger_ares/charger_class.c",
+        "mediatek/charger_ares/mtk_charger.c",
+        "mediatek/charger_ares/mtk_switch_charging.c",
+        "mediatek/charger_ares/mtk_switch_charging2.c",
+        "mediatek/charger_ares/mtk_pdc_intf.c",
+        "mediatek/charger_ares/mtk_pdc.c",
+        "mediatek/charger_ares/mtk_chg_type_det.c",
+        "mediatek/charger_ares/mtk_pe40_intf.c",
+        "mediatek/charger_ares/mtk_pe40.c",
+        "mediatek/charger_ares/mtk_linear_charging.c",
+        "mediatek/charger_ares/mtk_pd_adapter.c",
+        "mediatek/charger_ares/mtk_intf.c",
+        "mediatek/charger_ares/adapter_class.c",
+    ],
+    hdrs = [
+        "mediatek/charger_ares/adapter_class.h",
+        "mediatek/charger_ares/mtk_charger_intf.h",
+        "mediatek/charger_ares/mtk_charger_init.h",
+        "mediatek/charger_ares/mtk_smartcharging.h",
+    ],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_upmu".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_mtk_battery",
+    srcs = [
+        "mediatek/battery_ares/mtk_battery.c",
+        "mediatek/battery_ares/mtk_battery_core.c",
+        "mediatek/battery_ares/mtk_battery_recovery.c",
+        "mediatek/battery_ares/mtk_gauge_class.c",
+        "mediatek/battery_ares/mtk_gauge_coulomb_service.c",
+        "mediatek/battery_ares/mtk_power_misc.c",
+    ],
+    hdrs = [
+        "mediatek/battery_ares/mtk_battery_internal.h",
+        "mediatek/battery_ares/mtk_battery_recovery.h",
+        "mediatek/battery_ares/mtk_gauge_class.h",
+    ],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_upmu".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_charger".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_bq27z561",
+    srcs = [
+        "mediatek/battery_ares/bq27z561_fg.c",
+    ],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_upmu".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_battery".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_bq2597x",
+    srcs = [
+        "ti_ares/bq2597x_charger.c",
+    ],
+    hdrs = ["ti_ares/bq25970_reg.h"],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_charger".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_cp_qc30",
+    srcs = ["ti_ares/cp_qc30.c"],
+    hdrs = ["ti_ares/cp_qc30.h"],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_charger".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_usbpd_pm",
+    srcs = ["ti_ares/pd_policy_manager.c"],
+    hdrs = ["ti_ares/pd_policy_manager.h"],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_charger".format(kernel_version),
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "ares_xmusb350",
+    srcs = ["mediatek/charger_ares/xmusb350.c"],
+    includes = ["mediatek/include"],
+    copts = ARES_POWER_COPTS,
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/power/supply:ares_upmu".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/power/supply:ares_mtk_charger".format(kernel_version),
+    ],
+)
