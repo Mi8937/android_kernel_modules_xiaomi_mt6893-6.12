@@ -628,6 +628,11 @@ static int wl2866d_driver_register(int index, struct regmap *regmap)
 
 	return 0;
 }
+/* ares: the chip on i2c4 (index 0) does not exist on this board */
+static bool ares_skip_absent = true;
+module_param(ares_skip_absent, bool, 0644);
+MODULE_PARM_DESC(ares_skip_absent, "Skip the WL2866D instance that is not populated");
+
 static int wl2866d_regulator_probe(struct i2c_client *client)
 {
 	int rc                = 0;
@@ -641,6 +646,17 @@ static int wl2866d_regulator_probe(struct i2c_client *client)
 		return rc;
 	}
 
+	/*
+	 * ares: index 0 is the WL2866D on i2c4, which is not populated on this
+	 * board.  Probing it costs 8.17 s of i2c timeouts (4 x 2.04 s) and the
+	 * module queue is synchronous, so it pushes the DRM stack from ~10 s to
+	 * ~18.5 s - right on top of TWRP's startup.
+	 */
+	if (index == 0 && ares_skip_absent) {
+		wl2866d_err("index 0 not populated on this board, skipping\n");
+		return -ENODEV;
+	}
+
 	regmap = devm_regmap_init_i2c(client, &wl2866d_regmap_config);
 	if (IS_ERR(regmap)) {
 		wl2866d_err("WL2866D failed to allocate regmap\n");
@@ -651,8 +667,22 @@ static int wl2866d_regulator_probe(struct i2c_client *client)
 
 	rc = regmap_read(regmap, 0x00, &val);
 	if (rc < 0) {
-		wl2866d_err("WL2866D failed to get PID\n");
-		return 0;
+		int i;
+
+		wl2866d_err("WL2866D failed to get PID rc=%d (adapter %d addr 0x%02x)\n",
+			    rc, client->adapter ? client->adapter->nr : -1,
+			    client->addr);
+		/* bring-up: a handful of retries tells us bus-dead vs chip-absent */
+		for (i = 0; i < 3; i++) {
+			msleep(20);
+			rc = regmap_read(regmap, 0x00, &val);
+			wl2866d_err("WL2866D retry %d rc=%d val=0x%02x\n",
+				    i, rc, val);
+			if (rc == 0)
+				break;
+		}
+		if (rc < 0)
+			return 0;
 	}
 	else
 		wl2866d_debug("WL2866D get Product ID: [%02x]\n", val);
