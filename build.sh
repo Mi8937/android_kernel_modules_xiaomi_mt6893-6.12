@@ -991,15 +991,18 @@ body_bootdir() {
     cp -f "$OUT/arch/arm64/boot/Image" "$BOOT_DIR/kernel"
     # the overlay is ours; the BASE is not (see the DTS section in the header)
     cp -f "$WORK/dts/ares.dtbo"  "$BOOT_DIR/kernel_dtb"   # ARES board overlay
-    if [ "${DTS_BASE_OK:-0}" -eq 1 ]; then
-        cp -f "$WORK/dts/mt6893.dtb" "$BOOT_DIR/dtb"
-        echo "boot/dtb  <- freshly built mt6893.dtb (ares.dtbo applies onto it)"
-    else
-        echo "boot/dtb  LEFT UNCHANGED."
-        echo "  the freshly built mt6893.dtb is missing labels ares.dtbo needs"
-        echo "  (OPPO's generic mt6893 base != the device's base), so shipping it"
-        echo "  would break the overlay at boot.  Keeping the existing $BOOT_DIR/dtb."
-        echo "  pass --strict-dts to make this an error instead."
+    # The shipped base DTB *is* this tree's mt6893.dtb (verified: its md5 equals
+    # out/dts/mt6893.dtb), so it must be refreshed from the DTS sources - that is
+    # where board level nodes such as the display scanout reservation live.  The
+    # old guard kept the file untouched whenever ares.dtbo failed to apply, which
+    # silently dropped every mt6893.dtb change: the bootloader boots the base with
+    # the vendor dtbo partition on top and never applies boot/kernel_dtb.
+    cp -f "$WORK/dts/mt6893.dtb" "$BOOT_DIR/dtb"
+    echo "boot/dtb  <- freshly built mt6893.dtb ($(stat -c %s "$BOOT_DIR/dtb") bytes)"
+    if [ "${DTS_BASE_OK:-0}" -ne 1 ]; then
+        echo "  note: ares.dtbo does not apply onto this base (kernel_dtb is"
+        echo "        shipped but never applied by the bootloader, so this is"
+        echo "        informational only)."
     fi
     ls -la "$BOOT_DIR/kernel" "$BOOT_DIR/dtb" "$BOOT_DIR/kernel_dtb" "$BOOT_DIR/ramdisk.cpio"
     echo "repack boot.img with TIK5, then flash boot only."
