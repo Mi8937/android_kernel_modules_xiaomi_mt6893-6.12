@@ -636,6 +636,27 @@ cpus {
 		#size-cells = <2>;
 		ranges;
 
+		/*
+		 * Display scanout window below 4 GiB.
+		 *
+		 * The display masters address physical memory and the OVL layer
+		 * address register is 32 bits wide, but every CMA pool in this DT
+		 * sits above 4 GiB (0x10f000000 / 0x11f000000) and iommu_dma
+		 * allocates from high memory on purpose, so buffers handed out by
+		 * the DMA API cannot be scanned out: the panel shows a flat white
+		 * frame as soon as a double buffering client flips to the buffer
+		 * above 4 GiB.  The GEM allocator takes its budget from this node
+		 * (compatible "mediatek,display-scanout").
+		 *
+		 * 128 MiB at 0xc0000000 is System RAM below 4 GiB, see
+		 * /proc/iomem:  c0000000-ffe5ffff : System RAM
+		 */
+		disp_scanout@c0000000 {
+			compatible = "mediatek,display-scanout";
+			reg = <0 0xc0000000 0 0x08000000>;
+			no-map;
+		};
+
 		reserve-memory-mcupm_share {
 			compatible = "mediatek,reserve-memory-mcupm_share";
 			no-map;

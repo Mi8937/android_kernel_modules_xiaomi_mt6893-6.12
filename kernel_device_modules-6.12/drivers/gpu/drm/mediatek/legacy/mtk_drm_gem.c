@@ -7,6 +7,7 @@
 #include <drm/drm_gem.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
+#include <linux/of.h>
 #include <drm/mediatek_drm.h>
 #include <linux/iommu.h>
 #include <linux/kmemleak.h>
@@ -258,8 +259,36 @@ struct ares_low_alloc {
 	size_t size;
 	dma_addr_t pa;
 	bool used;
+	/* true for slices carved out of the bootstrap framebuffer: they must
+	 * not be handed back with free_pages_exact() */
+	bool fixed;
 };
 static struct ares_low_alloc ares_low_allocs[ARES_LOW_SLOTS];
+
+/*
+ * ares: the low-memory model (GFP_DMA32 / 15 MiB pool / bootloader framebuffer
+ * carve / shadow scanout / identity map) is a workaround for the assumption that
+ * the display cannot reach buffers above 4 GiB.  4.19 needs none of it: it hands
+ * every buffer to dma_alloc_attrs() on the display master, which owns the IOMMU
+ * mapping.  Default to that model; set ares_legacy_gem=1 (needs a reboot, the
+ * buffers are created when the client starts) to fall back.
+ */
+/*
+ * ares: the display path on this port does not translate layer addresses
+ * through the display IOMMU (a DMA-API-mapped MVA renders white, and no
+ * translation fault is reported), so the buffers have to be reachable as
+ * physical addresses below 4 GiB.  Keep the low-memory model enabled until the
+ * DMA budget below 4 GiB is fixed at the DT level; ares_legacy_gem=0 switches
+ * back to the pure 4.19 dma_alloc_attrs() path for experiments.
+ */
+static bool ares_legacy_gem = true;
+module_param(ares_legacy_gem, bool, 0644);
+MODULE_PARM_DESC(ares_legacy_gem, "Use the low-memory workaround instead of the 4.19 dma_alloc path");
+
+bool mtk_drm_gem_legacy(void)
+{
+	return ares_legacy_gem;
+}
 
 /*
  * ares: 15 MiB shared DMA pool reserved by the bootloader at 0xbe000000 - the
@@ -268,8 +297,50 @@ static struct ares_low_alloc ares_low_allocs[ARES_LOW_SLOTS];
 #define ARES_POOL_PA   0xbe000000
 #define ARES_POOL_SIZE (15 * 1024 * 1024)
 
+static phys_addr_t ares_pool_pa = ARES_POOL_PA;
+static size_t ares_pool_size = ARES_POOL_SIZE;
 static void *ares_pool_va;
 static size_t ares_pool_used;
+static bool ares_pool_parsed;
+
+/*
+ * ares: the scanout budget is declared in the base DTB, not in the driver:
+ * /reserved-memory/disp_scanout@c0000000 (compatible "mediatek,display-scanout")
+ * reserves 128 MiB below 4 GiB for client buffers.  The hard-coded 15 MiB pool
+ * stays as the fallback so an image with an older DTB still comes up.
+ */
+static void ares_pool_parse_dt(void)
+{
+	struct device_node *np;
+	const __be32 *reg;
+	int len = 0;
+
+	if (ares_pool_parsed)
+		return;
+	ares_pool_parsed = true;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,display-scanout");
+	if (!np)
+		return;
+
+	/* #address-cells = #size-cells = 2 in /reserved-memory */
+	reg = of_get_property(np, "reg", &len);
+	if (!reg || len < 16) {
+		of_node_put(np);
+		return;
+	}
+	ares_pool_pa = of_read_number(reg, 2);
+	ares_pool_size = of_read_number(reg + 2, 2);
+	of_node_put(np);
+
+	if (!ares_pool_pa || !ares_pool_size) {
+		ares_pool_pa = ARES_POOL_PA;
+		ares_pool_size = ARES_POOL_SIZE;
+		return;
+	}
+	pr_info("[ares] scanout reservation %pa (%zu MiB)\n",
+		&ares_pool_pa, ares_pool_size >> 20);
+}
 
 /* ares: dma_addr -> kernel mapping of every client buffer (for shadow scanout) */
 struct ares_buf_reg {
@@ -335,7 +406,8 @@ size_t mtk_drm_gem_fb_size(void)
 
 dma_addr_t mtk_drm_gem_pool_pa(void)
 {
-	return ARES_POOL_PA;
+	ares_pool_parse_dt();
+	return ares_pool_pa;
 }
 
 void *mtk_drm_gem_pool_va(void)
@@ -345,7 +417,8 @@ void *mtk_drm_gem_pool_va(void)
 
 size_t mtk_drm_gem_pool_size(void)
 {
-	return ARES_POOL_SIZE;
+	ares_pool_parse_dt();
+	return ares_pool_size;
 }
 
 /*
@@ -378,38 +451,56 @@ static void *ares_fb_alloc(struct drm_device *dev, size_t size, dma_addr_t *pa)
 	*pa = gem->dma_addr + off;
 	ares_fb_used += size;
 	ARES_MARK("ARESDBG gem: fb-region alloc %zu -> pa=%pad\n", size, pa);
+
+	{
+		int i;
+
+		for (i = 0; i < ARES_LOW_SLOTS; i++) {
+			if (!ares_low_allocs[i].used) {
+				ares_low_allocs[i].va = (char *)gem->kvaddr + off;
+				ares_low_allocs[i].size = size;
+				ares_low_allocs[i].pa = *pa;
+				ares_low_allocs[i].used = true;
+				ares_low_allocs[i].fixed = true;
+				break;
+			}
+		}
+	}
+
 	return (char *)gem->kvaddr + off;
 }
 
 static void *ares_pool_alloc(size_t size, dma_addr_t *pa)
 {
+	ares_pool_parse_dt();
+
 	if (!ares_pool_va) {
-		ares_pool_va = memremap(ARES_POOL_PA, ARES_POOL_SIZE,
+		ares_pool_va = memremap(ares_pool_pa, ares_pool_size,
 					MEMREMAP_WC);
 		if (!ares_pool_va) {
-			DDPPR_ERR("ares: cannot map the low dma pool\n");
+			DDPPR_ERR("ares: cannot map the scanout pool\n");
 			return NULL;
 		}
-		ARES_MARK("ARESDBG gem: low pool mapped at %#x\n", ARES_POOL_PA);
+		ARES_MARK("ARESDBG gem: pool mapped at %pa\n", &ares_pool_pa);
 	}
 
 	size = PAGE_ALIGN(size);
-	if (size > ARES_POOL_SIZE) {
-		DDPPR_ERR("ares: %zu bytes does not fit the low pool\n", size);
+	if (size > ares_pool_size) {
+		DDPPR_ERR("ares: %zu bytes does not fit the scanout pool\n",
+			  size);
 		return NULL;
 	}
-	if (ares_pool_used + size > ARES_POOL_SIZE)
-		return NULL;   /* pool full: other buffers go to CMA and are
-				* copied into the pool by the OVL */
+	if (ares_pool_used + size > ares_pool_size)
+		return NULL;   /* full: fall through to the other allocators */
 
-	*pa = ARES_POOL_PA + ares_pool_used;
-	ares_buf_register(*pa, (char *)ares_pool_va + (*pa - ARES_POOL_PA),
+	*pa = ares_pool_pa + ares_pool_used;
+	ares_buf_register(*pa, (char *)ares_pool_va + (*pa - ares_pool_pa),
 			  size);
 	ARES_MARK("ARESDBG gem: pool alloc %zu -> pa=%#llx\n", size,
 		  (unsigned long long)*pa);
 	ares_pool_used += size;
-	memset(ares_pool_va + (*pa - ARES_POOL_PA), 0, size);
-	return (char *)ares_pool_va + (*pa - ARES_POOL_PA);
+	memset(ares_pool_va + (*pa - ares_pool_pa), 0, size);
+	return (char *)ares_pool_va + (*pa - ares_pool_pa);
 }
 
 static void *ares_low_alloc(size_t size, dma_addr_t *pa)
@@ -455,8 +546,9 @@ static bool ares_low_free(void *va)
 
 	for (i = 0; i < ARES_LOW_SLOTS; i++) {
 		if (ares_low_allocs[i].used && ares_low_allocs[i].va == va) {
-			free_pages_exact(ares_low_allocs[i].va,
-					 ares_low_allocs[i].size);
+			if (!ares_low_allocs[i].fixed)
+				free_pages_exact(ares_low_allocs[i].va,
+						 ares_low_allocs[i].size);
 			ares_low_allocs[i].used = false;
 			ares_low_allocs[i].va = NULL;
 			return true;
@@ -498,11 +590,42 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 			DDPPR_ERR("32-bit dma mask failed: %d\n", mret);
 	}
 
+	if (ares_legacy_gem) {
 	/*
 	 * ares: display masters read physical memory and OVL's layer address
-	 * register is 32 bits, so the buffer must live below 4 GiB.  Try the
-	 * low-memory allocator first, fall back to CMA.
+	 * register is 32 bits, so the buffer must live below 4 GiB.
+	 *
+	 * The bootloader framebuffer (0x77620000, 41.8 MiB) is idle while a DRM
+	 * client owns the display and is the only region big enough for the two
+	 * 10.37 MiB buffers a double buffering client needs - alloc_pages_exact
+	 * (GFP_DMA32) cannot find 10 MiB contiguous down there on a booted
+	 * system and the 15 MiB pool holds only one buffer.  Carving from it
+	 * keeps both buffers scannable, which is what 4.19 effectively had: its
+	 * client buffers never landed above 4 GiB.
 	 */
+	/*
+	 * ares: the reserved window is the scanout budget, so take it first -
+	 * both buffers of a double buffering client have to live in it.
+	 */
+	mtk_gem->cookie = ares_pool_alloc(obj->size, &mtk_gem->dma_addr);
+	if (mtk_gem->cookie) {
+		mtk_gem->size = obj->size;
+		if (alloc_kmap)
+			mtk_gem->kvaddr = mtk_gem->cookie;
+		return mtk_gem;
+	}
+
+	mtk_gem->cookie = ares_fb_alloc(dev, obj->size, &mtk_gem->dma_addr);
+	if (mtk_gem->cookie) {
+		mtk_gem->size = obj->size;
+		if (alloc_kmap)
+			mtk_gem->kvaddr = mtk_gem->cookie;
+		if (mtk_gem->kvaddr)
+			ares_buf_register(mtk_gem->dma_addr, mtk_gem->kvaddr,
+					  obj->size);
+		return mtk_gem;
+	}
+
 	mtk_gem->cookie = ares_low_alloc(obj->size, &mtk_gem->dma_addr);
 	if (mtk_gem->cookie) {
 		mtk_gem->size = obj->size;
@@ -514,21 +637,20 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 		return mtk_gem;
 	}
 
-	/* ares: scanout must live below 4 GiB - reserved pool, then the LK fb */
-	mtk_gem->cookie = ares_pool_alloc(obj->size, &mtk_gem->dma_addr);
-	if (mtk_gem->cookie) {
-		mtk_gem->size = obj->size;
-		if (alloc_kmap)
-			mtk_gem->kvaddr = mtk_gem->cookie;
-		return mtk_gem;
 	}
 
+	/*
+	 * 4.19 behaviour: the DMA API is the only authority for the mapping.
+	 * priv->dma_dev is the display master (DT: iommus + mediatek,larb +
+	 * dma-ranges), so dma_addr is an MVA in the display IOMMU domain that
+	 * mtk_crtc_enable_iommu_runtime() enables the larb/port for.  The
+	 * physical location of the buffer is irrelevant, which is why 4.19 never
+	 * had a >4 GiB problem.
+	 */
 	mtk_gem->cookie =
 		mtk_gem_dma_alloc(priv->dma_dev, obj->size, &mtk_gem->dma_addr,
 				GFP_KERNEL, mtk_gem->dma_attrs, __func__,
 				__LINE__);
-	if (mtk_gem->cookie && mtk_gem->kvaddr)
-		ares_buf_register(mtk_gem->dma_addr, mtk_gem->kvaddr, obj->size);
 	if (!mtk_gem->cookie) {
 		DDPPR_ERR("failed to allocate %zx byte dma buffer", obj->size);
 		ret = -ENOMEM;
@@ -538,6 +660,17 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 
 	if (alloc_kmap)
 		mtk_gem->kvaddr = mtk_gem->cookie;
+
+	/*
+	 * ares: register only once the kernel mapping exists.  This used to run
+	 * before kvaddr was assigned, so a CMA buffer (physical address above
+	 * 4 GiB, the one the 32-bit display masters cannot reach) never made it
+	 * into the table.  mtk_ovl_layer_config() then found no source for its
+	 * shadow blit, skipped it and left that unreachable address in the OVL
+	 * layer register - a flat white frame on that flip.
+	 */
+	if (ares_legacy_gem && mtk_gem->kvaddr)
+		ares_buf_register(mtk_gem->dma_addr, mtk_gem->kvaddr, obj->size);
 
 	DRM_DEBUG_DRIVER("cookie = %p dma_addr = %pad size = %zu\n",
 			 mtk_gem->cookie, &mtk_gem->dma_addr, mtk_gem->size);

@@ -1549,13 +1549,15 @@ MODULE_PARM_DESC(ares_remap_low, "Re-point layer IOVAs at this PA (test)");
 /* ares: scan out only the low pool buffer and copy each client frame into it */
 /* ares: alternate between two low scanout buffers so the buffer being written
  * is never the one on screen (a single-buffered client caused the flicker) */
-static bool ares_shadow = true;
+/* ares: the scanout buffers are low now, there is nothing to copy */
+static bool ares_shadow;
 module_param(ares_shadow, bool, 0644);
 MODULE_PARM_DESC(ares_shadow, "Copy frames into an idle low scanout buffer");
 
 extern dma_addr_t mtk_drm_gem_fb_pa(void);
 extern void *mtk_drm_gem_fb_va(void);
 extern size_t mtk_drm_gem_fb_size(void);
+extern bool mtk_drm_gem_legacy(void);
 extern dma_addr_t mtk_drm_gem_pool_pa(void);
 extern void *mtk_drm_gem_pool_va(void);
 extern size_t mtk_drm_gem_pool_size(void);
@@ -1565,6 +1567,26 @@ static void *ares_sbuf_va[2];
 static size_t ares_sbuf_size[2];
 static int ares_sbuf_idx;
 static bool ares_sbuf_init;
+
+/*
+ * True when the layer address is one of our own low (<4 GiB) buffers.  Those are
+ * scannable as they are and must not be copied into a shadow buffer: the blit
+ * would fight the client for the same memory (the framebuffer region is both the
+ * carve source and sbuf[1]).
+ */
+static bool ares_addr_is_low(dma_addr_t addr)
+{
+	dma_addr_t pool = mtk_drm_gem_pool_pa();
+	dma_addr_t fb = mtk_drm_gem_fb_pa();
+	size_t fbsz = mtk_drm_gem_fb_size();
+
+	if (pool && addr >= pool && addr < pool + mtk_drm_gem_pool_size())
+		return true;
+	if (fb && fbsz && addr >= fb && addr < fb + fbsz)
+		return true;
+
+	return false;
+}
 
 static void ares_sbuf_setup(void)
 {
@@ -1589,6 +1611,15 @@ extern dma_addr_t mtk_drm_gem_pool_pa(void);
 extern void *mtk_drm_gem_pool_va(void);
 extern size_t mtk_drm_gem_pool_size(void);
 
+/*
+ * ares: keep the layer addresses identity-mapped into the display IOMMU.  The
+ * OVL port issues translated accesses (a translation fault for 0x7822c000 was
+ * observed from L0_OVL_RDMA0), so every address programmed into the layer
+ * register must exist in the page table.  Since the dumb buffers now come from
+ * low physical memory (pool / bootloader framebuffer) the identity map always
+ * succeeds - the -EEXIST storm only happened for CMA buffers above 4 GiB, and
+ * those are no longer produced.
+ */
 static bool ares_iommu_map_layers = true;
 module_param(ares_iommu_map_layers, bool, 0644);
 MODULE_PARM_DESC(ares_iommu_map_layers, "Identity-map OVL layer addresses into the display IOMMU");
@@ -1622,6 +1653,14 @@ static void ares_map_layer_addr(struct mtk_ddp_comp *comp, dma_addr_t addr,
 			  comp->dev ? dev_name(comp->dev) : "?");
 		return;
 	}
+
+	/*
+	 * The bootloader frame buffer region is already identity-mapped by the
+	 * pseudo IOMMU; mapping it again only fails with -EEXIST and drags
+	 * mtk_iommu through its error path.
+	 */
+	if (iommu_iova_to_phys(domain, addr))
+		return;
 
 	size = PAGE_ALIGN(size);
 
@@ -1718,11 +1757,17 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	struct mtk_plane_pending_state *pending = &state->pending;
 	int rotate = 0;
 
-	if (pending->enable && pending->addr)
+	/*
+	 * 4.19 does not map layer addresses here: the DMA API already mapped the
+	 * buffer in the display IOMMU domain and mtk_crtc_enable_iommu_runtime()
+	 * enables the larb/port for it.
+	 */
+	if (mtk_drm_gem_legacy() && pending->enable && pending->addr)
 		ares_map_layer_addr(comp, pending->addr,
 				    (size_t)pending->pitch * pending->height);
 
-	if (ares_shadow && pending->enable && pending->addr) {
+	if (mtk_drm_gem_legacy() && ares_shadow && pending->enable &&
+	    pending->addr && !ares_addr_is_low(pending->addr)) {
 		size_t sz = (size_t)pending->pitch * pending->height;
 		size_t have = 0;
 		void *src = mtk_drm_gem_lookup_kv(pending->addr, &have);
@@ -1730,6 +1775,9 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 
 		ares_sbuf_setup();
 		t = ares_sbuf_idx & 1;
+		/* the bootloader buffer may be unusable - use the other one */
+		if (!ares_sbuf_va[t] || !ares_sbuf_pa[t] || !ares_sbuf_size[t])
+			t ^= 1;
 		if (src && ares_sbuf_va[t] && ares_sbuf_pa[t] &&
 		    pending->addr != ares_sbuf_pa[t]) {
 			size_t n = sz;

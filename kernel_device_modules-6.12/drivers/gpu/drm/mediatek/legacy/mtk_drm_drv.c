@@ -42,10 +42,13 @@ static void mtk_drm_kms_deinit(struct drm_device *drm);
  * "first enable" in this port, so keep it off and let a real atomic commit
  * (with a valid mode) bring the pipeline up.
  */
-/* ares: allocate client GEM buffers through a display device that is attached
- * to the display IOMMU; the DRM node itself has no iommus, and buffers it
- * allocates are not readable by OVL (white screen). */
-static bool ares_dma_dev_ovl = true;
+/*
+ * 4.19 allocates client buffers through the DRM master device itself
+ * (private->dma_dev = &pdev->dev), which carries iommus/mediatek,larb/
+ * dma-ranges in DT and is therefore mapped in the display IOMMU domain.
+ * This knob keeps the old "allocate through OVL0" workaround available.
+ */
+static bool ares_dma_dev_ovl;
 module_param(ares_dma_dev_ovl, bool, 0644);
 MODULE_PARM_DESC(ares_dma_dev_ovl, "Allocate GEM through the OVL0 display device");
 
