@@ -782,6 +782,10 @@ body_stage() {
     find "$MODDIR" -name '*.ko' -exec "$LLVM_PREFIX/bin/llvm-strip" --strip-debug {} +
     echo "modules staged: $(find "$MODDIR" -maxdepth 1 -name '*.ko' | wc -l) x .ko, $(du -sh "$MODDIR" | cut -f1)"
 
+    # ares: prune the module set BEFORE depmod runs, so that modules.alias /
+    #       modules.dep / modules.load come out exactly like the vendor image
+    #       instead of being patched afterwards.
+    rm -f "$MODDIR/mediatek-drm.ko"
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
     ( cd "$MODDIR"
@@ -794,15 +798,11 @@ body_stage() {
       rm -rf "$VER" )
 
     # 6e. inject DT pseudo-dependencies depmod cannot see (same class of bug as
-    #     xaga: mediatek-drm has no *symbol* dep on iommu/scpsys/smi, but
-    #     dispsys_config's DT deps need them registered first).  Guarded so it
-    #     is a no-op if a module is absent.
     python3 - "$MODDIR/modules.dep" <<'PYEOF'
 import sys, os
 p = sys.argv[1]
 here = os.path.dirname(p)
 rules = {
-    'mediatek-drm.ko':      ['mtk_iommu.ko', 'mtk-scpsys-mt6893.ko', 'mtk-smi.ko'],
     'extcon-mtk-usb.ko':    ['tcpc_class.ko'],
 }
 lines = open(p).readlines()
@@ -908,6 +908,25 @@ PYEOF
     for f in modules.dep modules.alias modules.softdep modules.symbols modules.load modules.load.recovery; do
         [ -f "$MODDIR/$f" ] && cp -f "$MODDIR/$f" "$BOOT_DIR/ramdisk/lib/modules/" || true
     done
+    # ares: mediatek_v2's mediatek-drm.ko must never be shipped - it comes from
+    # the v2 build, fails to load here ("Exec format error"), and is not used by
+    # the legacy pipeline, yet it used to take mediatek-drm-legacy's slot.
+    rm -f "$MODDIR/mediatek-drm.ko" "$BOOT_DIR/ramdisk/lib/modules/mediatek-drm.ko"
+    for _f in modules.load modules.load.recovery modules.dep; do
+        for _d in "$MODDIR" "$BOOT_DIR/ramdisk/lib/modules"; do
+            [ -f "$_d/$_f" ] && sed -i -e '/^mediatek-drm$/d' -e '/^mediatek-drm\.ko:/d' "$_d/$_f"
+        done
+    done
+    
+    # ares: usb_dp_selector.ko cannot load (mtk_dp symbols are missing), so keep
+    #       it out of the load lists but leave modules.dep/.alias alone - the
+    #       vendor image has exactly that shape.
+    for _f in modules.load modules.load.recovery; do
+        for _d in "$MODDIR" "$BOOT_DIR/ramdisk/lib/modules"; do
+		[ -f "$_d/$_f" ] && sed -i -e '/^usb_dp_selector$/d' -e '/^usb_dp_selector\.ko$/d' "$_d/$_f"
+	done
+    done
+
     echo "mirrored to $BOOT_DIR/ramdisk/lib/modules"
 }
 
