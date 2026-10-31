@@ -154,13 +154,29 @@ static struct nl_rpmb_send_req nl_rpmb_req;
  */
 static bool use_mitee = true;
 
+/*
+ * ioctl numbers of the RPMB character device.
+ *
+ * The SOTER_* values are the ABI tee-supplicant (the Microtrust userspace
+ * stack) speaks, so they have to match the 4.19 ares kernel exactly:
+ * 5 = write frame, 6 = read frame, 7 = write counter, 8 = max write size,
+ * 9 = program key.
+ *
+ * PROGRAM_KEY_REGION3 is a MediaTek extension that used to hold number 5 and
+ * therefore silently swallowed SOTER_WRITE_DATA: every RPMB write coming from
+ * tee-supplicant was taken for "program the region 3 key" and ended up in an
+ * SMC call into the TEE.  It moves to 10, which no 4.19 caller uses.
+ */
 enum ufs_ioctl {
 	RPMB_IOCTL_PROGRAM_KEY_REGION0 = 1,
 	RPMB_IOCTL_WRITE_DATA = 3,
 	RPMB_IOCTL_READ_DATA = 4,
-	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 5,
+	RPMB_IOCTL_SOTER_WRITE_DATA = 5,
+	RPMB_IOCTL_SOTER_READ_DATA = 6,
 	RPMB_IOCTL_SOTER_GET_CNT = 7,
+	RPMB_IOCTL_SOTER_GET_WR_SIZE = 8,
 	RPMB_IOCTL_SOTER_SET_KEY = 9,
+	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 10,
 };
 
 enum rpmb_region {
@@ -2710,6 +2726,10 @@ static int rpmb_get_key(enum ufs_key_type type, u8 *key)
  *
  * The frame is kept in a heap buffer: it is handed to the RPMB engine as the
  * source (and destination) of a DMA transfer, so it cannot live on the stack.
+ *
+ * The buffer keeps the ABI layout, i.e. the 4-byte length field followed by
+ * the frame itself, so the frame starts at "buf + sizeof(u32)".  It is one
+ * u32 larger than a frame, otherwise a full 512-byte frame overflows it.
  */
 static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
 {
@@ -2722,7 +2742,7 @@ static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
 	if (size == 0 || size > RPMB_SZ_FRAME)
 		return ERR_PTR(-EINVAL);
 
-	frame = kzalloc(RPMB_SZ_FRAME, GFP_KERNEL);
+	frame = kzalloc(RPMB_SZ_FRAME + sizeof(u32), GFP_KERNEL);
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
 
@@ -2766,8 +2786,32 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 	struct ufs_mtk_host *host;
 
 	rawdev_ufs_rpmb = ufs_mtk_rpmb_get_raw_dev();
+	if (!rawdev_ufs_rpmb) {
+		/*
+		 * ufs-mediatek publishes the RPMB device asynchronously from
+		 * ufs_mtk_rpmb_add(); tee-supplicant can open /dev/rpmb0
+		 * before that has run (and on a board without an RPMB LUN it
+		 * never runs).  Dereferencing the NULL rpmb_dev here was a
+		 * kernel NULL pointer dereference at offset 0x90
+		 * (rpmb_dev->dev.parent) that panicked recovery a few seconds
+		 * into the boot, every time tee-supplicant got started.
+		 */
+		MSG(ERR, "%s: UFS RPMB device is not available\n", __func__);
+		return -ENODEV;
+	}
+
 	hba = dev_get_drvdata(rawdev_ufs_rpmb->dev.parent);
+	if (!hba) {
+		MSG(ERR, "%s: UFS host is not available\n", __func__);
+		return -ENODEV;
+	}
+
 	host = ufshcd_get_variant(hba);
+	if (!host) {
+		MSG(ERR, "%s: UFS MediaTek host data is not available\n",
+		    __func__);
+		return -ENODEV;
+	}
 
 	n = copy_from_user(&param, (void *)arg, sizeof(param));
 
@@ -2840,6 +2884,99 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 		}
 		break;
 
+	/*
+	 * Microtrust frame based read/write, used by tee-supplicant.
+	 *
+	 * The caller hands over a 4-byte little-endian frame length followed by
+	 * whole RPMB frames (one or more 512-byte frames) and expects the
+	 * response frame written back in place - the TEE checks the write
+	 * counter it carries before issuing a later write.
+	 */
+	case RPMB_IOCTL_SOTER_WRITE_DATA:
+	case RPMB_IOCTL_SOTER_READ_DATA: {
+		struct rpmb_data sdata;
+		u16 blk_cnt;
+
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			err = PTR_ERR(frame);
+			break;
+		}
+
+		if (!frame_len || (frame_len % RPMB_SZ_FRAME)) {
+			MSG(ERR, "%s: invalid SOTER frame length %u\n",
+			    __func__, frame_len);
+			kfree(frame);
+			err = -EINVAL;
+			break;
+		}
+
+		blk_cnt = (u16)(frame_len / RPMB_SZ_FRAME);
+		memset(&sdata, 0, sizeof(sdata));
+		/* the frame starts behind the 4-byte length field */
+		sdata.icmd.frames = (struct rpmb_frame *)(frame + sizeof(u32));
+
+		if (cmd == RPMB_IOCTL_SOTER_READ_DATA) {
+			sdata.req_type = RPMB_READ_DATA;
+			/* UFS wants the host to fill in block count itself */
+			sdata.icmd.frames->block_count = cpu_to_be16(blk_cnt);
+			sdata.icmd.nframes = 1;
+			sdata.ocmd.frames = sdata.icmd.frames;
+			sdata.ocmd.nframes = blk_cnt;
+
+			err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &sdata,
+					       RPMB_REGION0);
+		} else {
+			sdata.req_type = RPMB_WRITE_DATA;
+			sdata.icmd.nframes = blk_cnt;
+			sdata.ocmd.frames = rpmb_alloc_frames(1);
+			if (!sdata.ocmd.frames) {
+				kfree(frame);
+				err = RPMB_ALLOC_ERROR;
+				break;
+			}
+			sdata.ocmd.nframes = 1;
+
+			err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &sdata,
+					       RPMB_REGION0);
+
+			/* TEE checks the write counter of the first frame */
+			memcpy(frame + sizeof(u32), sdata.ocmd.frames,
+			       RPMB_SZ_FRAME);
+			if (sdata.ocmd.frames->result)
+				err = RPMB_RESULT_ERROR;
+
+			kfree(sdata.ocmd.frames);
+		}
+
+		if (err) {
+			MSG(ERR, "%s: SOTER %s failed (%d)\n", __func__,
+			    cmd == RPMB_IOCTL_SOTER_READ_DATA ? "read" : "write",
+			    err);
+		} else {
+			err = rpmb_soter_put_frame((void __user *)arg, frame,
+						   frame_len);
+		}
+
+		kfree(frame);
+		break;
+	}
+
+	case RPMB_IOCTL_SOTER_GET_WR_SIZE: {
+		u32 rw_size;
+
+		if (!rawdev_ufs_rpmb->ops) {
+			MSG(ERR, "%s: rpmb device has no ops\n", __func__);
+			err = -EOPNOTSUPP;
+			break;
+		}
+
+		rw_size = rawdev_ufs_rpmb->ops->reliable_wr_cnt;
+		if (copy_to_user((void __user *)arg, &rw_size, sizeof(rw_size)))
+			err = -EFAULT;
+		break;
+	}
+
 	case RPMB_IOCTL_SOTER_SET_KEY:
 		/*
 		 * Microtrust ABI: the caller passes a 4-byte little-endian frame
@@ -2853,6 +2990,14 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 			break;
 		}
 
+		if (!frame_len || (frame_len % RPMB_SZ_FRAME)) {
+			MSG(ERR, "%s: invalid SOTER frame length %u\n",
+			    __func__, frame_len);
+			kfree(frame);
+			err = -EINVAL;
+			break;
+		}
+
 		data.ocmd.frames = rpmb_alloc_frames(1);
 		if (data.ocmd.frames == NULL) {
 			err = RPMB_ALLOC_ERROR;
@@ -2863,7 +3008,8 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 		data.ocmd.nframes = 1;
 		data.req_type = RPMB_PROGRAM_KEY;
 		data.icmd.nframes = 1;
-		data.icmd.frames = (struct rpmb_frame *)frame;
+		/* the frame starts behind the 4-byte length field */
+		data.icmd.frames = (struct rpmb_frame *)(frame + sizeof(u32));
 
 		err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &data, RPMB_REGION0);
 		if (err)
@@ -2871,7 +3017,7 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 			    __func__, err, err);
 
 		/* TEE checks the write counter in the first frame */
-		memcpy(frame, data.ocmd.frames, RPMB_SZ_FRAME);
+		memcpy(frame + sizeof(u32), data.ocmd.frames, RPMB_SZ_FRAME);
 
 		if (data.ocmd.frames->result) {
 			MSG(ERR, "%s, result error!!! (%x)\n", __func__,
