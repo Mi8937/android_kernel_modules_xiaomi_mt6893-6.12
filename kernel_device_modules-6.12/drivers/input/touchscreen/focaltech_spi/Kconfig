@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# FocalTech touchscreen driver configuration
+#
+
+config TOUCHSCREEN_FOCALTECH
+	tristate "FocalTech FT3658U SPI touchscreen"
+	depends on SPI
+	help
+	  Say Y here if you have a FocalTech FT3658U touch panel wired to
+	  the SPI bus, as used on the ares (MT6893) board.
+
+	  If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called focaltech_touch.

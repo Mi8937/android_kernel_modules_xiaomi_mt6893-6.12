@@ -46,6 +46,7 @@ source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/ILITEK/Kconfig"
 # source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/synaptics_dsx_96851/Kconfig"
 # source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/NT36532/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/xiaomi/Kconfig"
+source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/focaltech_spi/Kconfig"
 
 config TOUCHSCREEN_XIAOMI_DOUBLE_CLICK
 	tristate "Xiaomi touch double-click state provider"
