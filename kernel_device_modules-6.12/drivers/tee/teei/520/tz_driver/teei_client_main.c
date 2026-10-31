@@ -50,7 +50,17 @@
 
 #if IS_ENABLED(CONFIG_MICROTRUST_TZ_DRIVER_MTK_BOOTPROF) && IS_ENABLED(CONFIG_MTPROF)
 
+#if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
+#if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
 #define TEEI_BOOT_FOOTPRINT(str) bootprof_log_boot(str)
+#else
+#define TEEI_BOOT_FOOTPRINT(str) log_boot(str)
+#endif
+
+#else
+#define TEEI_BOOT_FOOTPRINT(str) log_boot(str)
+#endif
+
 
 #else
 
@@ -165,6 +175,26 @@ struct workqueue_struct *secure_wq;
 
 static int current_cpu_id;
 
+#ifndef CONFIG_MICROTRUST_DYNAMIC_CORE
+#if KERNEL_VERSION(4, 14, 0) >= LINUX_VERSION_CODE
+static int tz_driver_cpu_callback(struct notifier_block *nfb,
+		unsigned long action, void *hcpu);
+static struct notifier_block tz_driver_cpu_notifer = {
+	.notifier_call = tz_driver_cpu_callback,
+};
+#endif
+#endif
+
+#ifndef CONFIG_MICROTRUST_DYNAMIC_CORE
+#if KERNEL_VERSION(4, 14, 0) >= LINUX_VERSION_CODE
+static int tz_driver_cpu_callback(struct notifier_block *nfb,
+		unsigned long action, void *hcpu);
+static struct notifier_block tz_driver_cpu_notifer = {
+	.notifier_call = tz_driver_cpu_callback,
+};
+#endif
+#endif
+
 unsigned long teei_config_flag;
 unsigned int soter_error_flag;
 unsigned long boot_vfs_addr;
@@ -221,9 +251,6 @@ int teei_set_switch_pri(unsigned long policy)
 	}
 
 	return retVal;
-#else
-	return 0;
-#endif
 }
 
 void teei_cpus_read_lock(void)
@@ -387,6 +414,7 @@ int handle_switch_core(int cpu)
 	return 0;
 }
 
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
 static int nq_cpu_up_prep(unsigned int cpu)
 {
 #ifdef TEEI_SWITCH_BIG_CORE
@@ -411,9 +439,6 @@ static int nq_cpu_up_prep(unsigned int cpu)
 		down(&pm_sema);
 	}
 	return retVal;
-#else
-	return 0;
-#endif
 }
 
 
@@ -437,6 +462,58 @@ static int nq_cpu_down_prep(unsigned int cpu)
 		IMSG_DEBUG("cpu down prepare for prefer %d.\n", cpu);
 	else if (!is_prefer_core_binded()
 			&& is_prefer_core_onlined()) {
+
+#elif KERNEL_VERSION(3, 18, 0) <= LINUX_VERSION_CODE
+
+static int tz_driver_cpu_callback(struct notifier_block *self,
+		unsigned long action, void *hcpu)
+{
+	unsigned int cpu = (unsigned long)hcpu;
+	unsigned int sched_cpu = get_current_cpuid();
+
+	switch (action) {
+	case CPU_DOWN_PREPARE:
+	case CPU_DOWN_PREPARE_FROZEN:
+		if (cpu == sched_cpu) {
+			IMSG_DEBUG("cpu down prepare for %d.\n", cpu);
+			add_work_entry(SWITCH_CORE_TYPE, (unsigned long)cpu,
+						0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		} else if (is_prefer_core(cpu))
+			IMSG_DEBUG("cpu down prepare for prefer %d.\n", cpu);
+		else if (!is_prefer_core_binded()
+				&& is_prefer_core_onlined()) {
+			IMSG_DEBUG("cpu down prepare for changing %d %d.\n",
+								sched_cpu, cpu);
+			add_work_entry(SWITCH_CORE_TYPE,
+					(unsigned long)sched_cpu, 0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		}
+		break;
+
+#ifdef TEEI_SWITCH_BIG_CORE
+	case CPU_ONLINE:
+		if (cpu == TZ_PREFER_BIND_CORE) {
+			IMSG_DEBUG("cpu up: prepare for changing %d to %d.\n",
+					sched_cpu, cpu);
+			add_work_entry(SWITCH_CORE_TYPE,
+					(unsigned long)sched_cpu, 0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		}
+
+		break;
+#endif
+
+	default:
+		break;
+	}
+	return NOTIFY_OK;
+}
+
+#endif
 		IMSG_PRINTK("cpu down prepare for changing %d %d.\n",
 							sched_cpu, cpu);
 #ifdef TEEI_FFA_SUPPORT
@@ -523,6 +600,7 @@ static void boot_stage1(unsigned long vfs_addr, unsigned long tlog_addr)
 }
 
 long teei_create_drv_shm(void)
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
 {
 	long retVal = 0;
 
@@ -572,6 +650,58 @@ static int teei_bind_cpu(int cpu)
 
 	return 0;
 }
+#endif
+
+#elif KERNEL_VERSION(3, 18, 0) <= LINUX_VERSION_CODE
+
+static int tz_driver_cpu_callback(struct notifier_block *self,
+		unsigned long action, void *hcpu)
+{
+	unsigned int cpu = (unsigned long)hcpu;
+	unsigned int sched_cpu = get_current_cpuid();
+
+	switch (action) {
+	case CPU_DOWN_PREPARE:
+	case CPU_DOWN_PREPARE_FROZEN:
+		if (cpu == sched_cpu) {
+			IMSG_DEBUG("cpu down prepare for %d.\n", cpu);
+			add_work_entry(SWITCH_CORE_TYPE, (unsigned long)cpu,
+						0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		} else if (is_prefer_core(cpu))
+			IMSG_DEBUG("cpu down prepare for prefer %d.\n", cpu);
+		else if (!is_prefer_core_binded()
+				&& is_prefer_core_onlined()) {
+			IMSG_DEBUG("cpu down prepare for changing %d %d.\n",
+								sched_cpu, cpu);
+			add_work_entry(SWITCH_CORE_TYPE,
+					(unsigned long)sched_cpu, 0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		}
+		break;
+
+#ifdef TEEI_SWITCH_BIG_CORE
+	case CPU_ONLINE:
+		if (cpu == TZ_PREFER_BIND_CORE) {
+			IMSG_DEBUG("cpu up: prepare for changing %d to %d.\n",
+					sched_cpu, cpu);
+			add_work_entry(SWITCH_CORE_TYPE,
+					(unsigned long)sched_cpu, 0, 0, 0);
+			teei_notify_switch_fn();
+			down(&pm_sema);
+		}
+
+		break;
+#endif
+
+	default:
+		break;
+	}
+	return NOTIFY_OK;
+}
+
 #endif
 
 /**
@@ -731,7 +861,17 @@ EXPORT_SYMBOL(is_teei_ready);
 #ifdef TEEI_FIND_PREFER_CORE_AUTO
 int teei_get_max_freq(int cpu_index)
 {
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
 	return arch_max_cpu_freq(NULL, cpu_index);
+#elif KERNEL_VERSION(4, 4, 0) <= LINUX_VERSION_CODE
+	return arch_scale_get_max_freq(cpu_index);
+#endif
+	return 0;
+#elif KERNEL_VERSION(4, 4, 0) <= LINUX_VERSION_CODE
+	return arch_scale_get_max_freq(cpu_index);
+#endif
+	return 0;
 }
 #endif
 
@@ -1354,9 +1494,21 @@ static int teei_client_init(void)
 
 #if !IS_ENABLED(CONFIG_MICROTRUST_DYNAMIC_CORE)
 
+
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
+
+#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
 	cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
 				"tee/teei:online",
 				nq_cpu_up_prep, nq_cpu_down_prep);
+#elif KERNEL_VERSION(3, 18, 0) <= LINUX_VERSION_CODE
+	register_cpu_notifier(&tz_driver_cpu_notifer);
+	IMSG_DEBUG("after  register cpu notify\n");
+#endif
+#elif KERNEL_VERSION(3, 18, 0) <= LINUX_VERSION_CODE
+	register_cpu_notifier(&tz_driver_cpu_notifer);
+	IMSG_DEBUG("after  register cpu notify\n");
+#endif
 #endif /* CONFIG_MICROTRUST_DYNAMIC_CORE */
 
 	init_bdrv_comp_fn();

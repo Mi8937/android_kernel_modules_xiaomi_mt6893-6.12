@@ -60,7 +60,7 @@ static struct file *teec_open_dev(const char *devname, const char *capabilities)
 	struct tee_ioctl_set_hostname_arg arg;
 	int err;
 
-	file = kzalloc(sizeof(struct file), GFP_KERNEL);
+        file = kzalloc(sizeof(struct file), GFP_KERNEL);
 	if (file == NULL) {
 		IMSG_ERROR("No memory for struct file!\n");
 		return NULL;

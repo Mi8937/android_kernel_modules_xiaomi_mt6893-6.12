@@ -245,7 +245,9 @@ struct tee_shm *isee_shm_alloc_noid(struct tee_context *ctx, size_t size, u32 fl
 	shm->id = -1;
 
 	if (flags & TEE_SHM_DMA_BUF) {
+#if KERNEL_VERSION(4, 4, 1) <= LINUX_VERSION_CODE
 		DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
+#if KERNEL_VERSION(4, 4, 1) <= LINUX_VERSION_CODE
 
 		exp_info.ops = &tee_shm_dma_buf_ops;
 		exp_info.size = shm->size;
@@ -253,6 +255,14 @@ struct tee_shm *isee_shm_alloc_noid(struct tee_context *ctx, size_t size, u32 fl
 		exp_info.priv = shm;
 
 		shm->dmabuf = dma_buf_export(&exp_info);
+#else
+#else
+		shm->dmabuf = dma_buf_export(shm, &tee_shm_dma_buf_ops,
+						shm->size, O_RDWR, NULL);
+#endif
+		shm->dmabuf = dma_buf_export(shm, &tee_shm_dma_buf_ops,
+						shm->size, O_RDWR, NULL);
+#endif
 		if (IS_ERR(shm->dmabuf)) {
 			ret = ERR_CAST(shm->dmabuf);
 			goto err_rem;
