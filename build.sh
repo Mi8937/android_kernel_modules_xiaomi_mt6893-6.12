@@ -786,6 +786,14 @@ body_stage() {
     #       modules.dep / modules.load come out exactly like the vendor image
     #       instead of being patched afterwards.
     rm -f "$MODDIR/mediatek-drm.ko"
+    # ares: make sure the TEE trio is staged before depmod, so the metadata and
+    #       the load order see them.  tee.ko lives in the kernel tree, the other
+    #       two in the module tree.
+    [ -f "$OUT/drivers/tee/tee.ko" ] && cp -f "$OUT/drivers/tee/tee.ko" "$MODDIR/tee.ko"
+    for _m in optee mtk_boot; do
+        _src=$(find "$M" -name "$_m.ko" -print -quit 2>/dev/null)
+        [ -n "$_src" ] && cp -f "$_src" "$MODDIR/$_m.ko"
+    done
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
     ( cd "$MODDIR"
@@ -910,7 +918,7 @@ PYEOF
     done
     # ares: mediatek_v2's mediatek-drm.ko must never be shipped - it comes from
     # the v2 build, fails to load here ("Exec format error"), and is not used by
-    # the legacy pipeline, yet it used to take mediatek-drm-legacy's slot.
+    # the legacy pipeline, yet it used to take mediatek-drm's slot.
     rm -f "$MODDIR/mediatek-drm.ko" "$BOOT_DIR/ramdisk/lib/modules/mediatek-drm.ko"
     for _f in modules.load modules.load.recovery modules.dep; do
         for _d in "$MODDIR" "$BOOT_DIR/ramdisk/lib/modules"; do
@@ -926,6 +934,46 @@ PYEOF
 		[ -f "$_d/$_f" ] && sed -i -e '/^usb_dp_selector$/d' -e '/^usb_dp_selector\.ko$/d' "$_d/$_f"
 	done
     done
+
+    # ares: the TEE stack must be loaded before the display driver, in the order
+    #       mtk_boot -> tee -> optee; optee.ko depends on tee.ko's exports.
+    python3 - "$MODDIR" <<'PYEOF'
+import io, os, sys
+moddir = sys.argv[1]
+have = set(f[:-3] for f in os.listdir(moddir) if f.endswith(".ko"))
+tee = [m for m in ("mtk_boot", "tee", "optee") if m in have]
+if len(tee) == 3:
+    for name in ("modules.load", "modules.load.recovery"):
+        p = os.path.join(moddir, name)
+        if not os.path.exists(p):
+            continue
+        lines = [l.strip() for l in io.open(p) if l.strip()]
+        lines = [l for l in lines if (l[:-3] if l.endswith(".ko") else l) not in ("mtk_boot", "tee", "optee")]
+        try:
+            i = lines.index("mediatek-drm")
+        except ValueError:
+            i = len(lines)
+        lines[i:i] = tee
+        io.open(p, "w").write("\n".join(lines))
+    # dependency normalisation
+    dep = os.path.join(moddir, "modules.dep")
+    if os.path.exists(dep):
+        d = io.open(dep).read().splitlines()
+        out, seen = [], False
+        for l in d:
+            if l.startswith("optee.ko:"):
+                seen = True
+                rest = l.split(":", 1)[1].strip()
+                if "tee.ko" not in rest.split():
+                    l = "optee.ko: tee.ko" + ((" " + rest) if rest else "")
+            out.append(l)
+        if not seen:
+            out.append("optee.ko: tee.ko")
+        io.open(dep, "w").write("\n".join(out) + "\n")
+    print("  TEE stack placed before mediatek-drm: %s" % " ".join(tee))
+else:
+    print("  TEE modules incomplete: %s" % " ".join(tee))
+PYEOF
 
     echo "mirrored to $BOOT_DIR/ramdisk/lib/modules"
 }
