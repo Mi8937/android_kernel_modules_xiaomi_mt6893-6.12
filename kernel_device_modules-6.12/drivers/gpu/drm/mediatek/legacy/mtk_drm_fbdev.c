@@ -263,6 +263,20 @@ static void mtk_drm_fbdev_vm_close(struct vm_area_struct *vma)
 	try_free_fb_buf(drm_dev);
 }
 
+static void mtk_drm_fbdev_vm_open(struct vm_area_struct *vma)
+{
+	struct fb_info *info = vma->vm_file->private_data;
+	struct drm_fb_helper *fb_helper = info->par;
+
+	/*
+	 * fork()/mremap() duplicate the vma and call ->open; the matching
+	 * ->close then belongs to that duplicate.  Without this every child
+	 * that execve()s drops a reference it never took.
+	 */
+	if (!try_use_fb_buf(fb_helper->dev))
+		DDPPR_ERR("%s: fb buffer already released\n", __func__);
+}
+
 static int mtk_drm_fbdev_vm_split(struct vm_area_struct *area, unsigned long addr)
 {
 	/* don't support split */
@@ -271,6 +285,7 @@ static int mtk_drm_fbdev_vm_split(struct vm_area_struct *area, unsigned long add
 }
 
 static const struct vm_operations_struct mtk_drm_fbdev_vm_ops = {
+	.open = mtk_drm_fbdev_vm_open,
 	.close = mtk_drm_fbdev_vm_close,
 };
 
@@ -453,6 +468,18 @@ int try_free_fb_buf(struct drm_device *dev)
 		DDPPR_ERR("%s: priv is NULL\n", __func__);
 		return -1;
 	}
+
+	/*
+	 * A duplicated vma that was never opened, or a double close, must not
+	 * push the counter below zero: free_fb_buf() hands the LK framebuffer
+	 * back with free_reserved_area() while the display pipe can still scan
+	 * it out, and the reused pages then corrupt whatever lands there next.
+	 */
+	if (refcount_read(&priv->kref_fb_buf.refcount) <= 0) {
+		DDPPR_ERR("%s: fb buffer already released\n", __func__);
+		return 0;
+	}
+
 	return kref_put(&priv->kref_fb_buf, free_fb_buf);
 }
 
