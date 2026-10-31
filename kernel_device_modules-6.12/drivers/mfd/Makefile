@@ -24,3 +24,6 @@ obj-m += mtk-spmi-pmic.o
 # 三个 .o 合成一个模块，避免 modules.load 字母序造成的符号解析顺序问题。
 obj-$(CONFIG_DEVICE_MODULES_MFD_MT6397) += mt6397-mfd.o
 mt6397-mfd-objs := mt6397-core.o mt6397-irq.o mt6358-irq.o
+
+# MT6360 SubPMIC core (regulator/charger/tcpc/led children)
+obj-$(CONFIG_DEVICE_MODULES_MFD_MT6360) += mt6360-core.o
