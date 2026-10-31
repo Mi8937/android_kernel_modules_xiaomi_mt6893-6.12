@@ -48,7 +48,8 @@
 
 #include "../mediatek/mediatek_v2/mi_disp/mi_disp_feature.h"
 #include "../mediatek/mediatek_v2/mi_disp/mi_panel_ext.h"
-/* mtk_debug.h 在本树里会因为缺前向声明触发 -Wvisibility，只声明用到的两个 */
+/* mtk_debug.h triggers -Wvisibility in this tree (missing forward decl),
+ * so only the two helpers actually used are declared here. */
 extern int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg);
 extern int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 				 bool blocking, bool queueing);
@@ -96,8 +97,9 @@ static inline void dsi_panel_fps_count(struct lcm *lcm, u32 fps, u32 enable) { }
 static inline void dsi_panel_backlight_count(struct lcm *lcm, u32 bl_lvl) { }
 static inline void dsi_panel_HBM_count(struct lcm *lcm, int enable, int off) { }
 static inline void dsi_panel_count_init(struct lcm *lcm) { }
-/* 这两个是 4.19 的 mi_disp 辅助，6.12 树里没有提供者。这里给出实现：
- * 不在 doze（返回 false）、TE 不等待（返回 0），都不影响正常点亮。 */
+/* These two mi_disp helpers exist in 4.19 but have no provider in the
+ * 6.12 tree.  Provide them here: never in doze (false) and never wait for
+ * TE (0); neither affects normal panel bring-up. */
 bool get_dsi_doze_state(void) { return false; }
 int mtk_ddic_dsi_wait_te_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blocking)
 {
@@ -108,7 +110,7 @@ int mtk_ddic_dsi_wait_te_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blockin
 #define REGFLAG_END_OF_TABLE    0xFFFD
 
 #define MAX_BRIGHTNESS_CLONE 8191
-/* 6.12 的 mtk_panel_ext.h 没有这个宏，4.19 里是 451 */
+/* mtk_panel_ext.h in 6.12 lacks this macro; 4.19 defined it as 451. */
 #define PANEL_PWM_DEMURA_BACKLIGHT_THRESHOLD 451
 
 /* enable this to check panel self -bist pattern */
@@ -964,10 +966,23 @@ static struct LCM_setting_table init_setting[] = {
 	{REGFLAG_DELAY, 80, {} },
 	/* Display On */
 	{0x29,00,{}},
+	/*
+	 * Write Display Brightness.  This is an AMOLED panel: its light output
+	 * comes from DCS 0x51, not from the PWM "lcd-backlight" device.  The
+	 * set_backlight_cmdq hook is never invoked in this bring-up, so the
+	 * panel stayed at brightness 0 and the screen was completely black even
+	 * though the whole DSI/DDP pipeline was running.  Program full
+	 * brightness here so the panel lights up on the first frame.
+	 * 0x07FF == 2047 (the panel's max level).
+	 */
+	{0x51, 02, {0x07,0xFF} },
+	{REGFLAG_DELAY, 10, {} },
 	{REGFLAG_END_OF_TABLE, 0x00, {}}
 };
 
 static struct regulator *disp_dvdd;
+static struct regulator *disp_vm18;	/* VDDI 1.8V  (ldo-vm18)  */
+static struct regulator *disp_vci;	/* VCI  3.0V  (vibr)      */
 
 #define lcm_dcs_write_seq(ctx, seq...)                                     \
 	({                                                                     \
@@ -1064,6 +1079,7 @@ static void push_table(struct lcm *ctx, struct LCM_setting_table *table, unsigne
 }
 static void lcm_panel_init(struct lcm *ctx)
 {
+	pr_info("[LCM-DBG] lcm_panel_init entered\n");
 	pr_info("%s+\n", __func__);
 	gpiod_set_value(ctx->reset_gpio, 0);
 	usleep_range(10 * 1000, 10 * 1000 + 10);
@@ -1077,9 +1093,74 @@ static void lcm_panel_init(struct lcm *ctx)
 	pr_info("%s-\n", __func__);
 }
 
+/* ares: re-run the panel init table at runtime (bring-up debugging). */
+static struct drm_panel *ares_dbg_panel;
+
+/*
+ * ares: the DCS init table is pushed while the DSI is still coming up, and on
+ * this port it does not take effect there (panel never turns TE on, the cmd-mode
+ * trigger loop then waits for a TE that never arrives -> black screen).
+ * Re-push it shortly after enable, when the DSI is actually running.
+ */
+static bool ares_reinit_after_enable = true;   /* required: panel starts only after it */
+module_param(ares_reinit_after_enable, bool, 0644);
+MODULE_PARM_DESC(ares_reinit_after_enable, "Re-send the panel init table after DSI enable");
+
+static struct delayed_work ares_reinit_work;
+static struct drm_panel *ares_reinit_panel;
+
+static void ares_reinit_work_fn(struct work_struct *work)
+{
+	if (!ares_reinit_panel)
+		return;
+	pr_info("ARESDBG panel: re-sending init table after enable\n");
+	lcm_panel_init(panel_to_lcm(ares_reinit_panel));
+	pr_info("ARESDBG panel: post-enable init done\n");
+}
+
+static int ares_reinit_set(const char *val, const struct kernel_param *kp)
+{
+	if (!ares_dbg_panel) {
+		pr_err("ARESDBG panel: no panel registered yet\n");
+		return 0;
+	}
+	pr_info("ARESDBG panel: re-running init table\n");
+	lcm_panel_init(panel_to_lcm(ares_dbg_panel));
+	pr_info("ARESDBG panel: re-init done\n");
+	return 0;
+}
+
+static const struct kernel_param_ops ares_reinit_ops = {
+	.set = ares_reinit_set,
+};
+module_param_cb(ares_reinit, &ares_reinit_ops, NULL, 0200);
+
+/*
+ * ares: keep the panel powered and initialised across the hand-over from the
+ * driver's bring-up commit to the first DRM client commit.  Powering it down
+ * there produces black -> boot logo -> garbled frame before TWRP draws.
+ */
+static bool ares_keep_panel_on = true;
+/* ares: the bootloader already initialised the panel; re-sending the init table
+ * blanks it (0x28/0x10) and that is the flash seen at the hand-over */
+static bool ares_skip_first_init = true;
+/* ares: the bootloader already powered the rails - do not re-set their voltage */
+static bool ares_skip_first_power;   /* the rails MUST be re-powered by the kernel */
+module_param(ares_skip_first_power, bool, 0644);
+MODULE_PARM_DESC(ares_skip_first_power, "Do not touch the rails on the first prepare");
+module_param(ares_skip_first_init, bool, 0644);
+MODULE_PARM_DESC(ares_skip_first_init, "Do not re-init the panel on the first enable");
+static bool ares_first_init_done;
+module_param(ares_keep_panel_on, bool, 0644);
+MODULE_PARM_DESC(ares_keep_panel_on, "Do not power the panel down on disable");
+
 static int lcm_disable(struct drm_panel *panel)
 {
+	pr_err("ARESDBG panel: lcm_disable enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
+
+	if (ares_keep_panel_on)
+		return 0;
 
 	if (!ctx->enabled)
 		return 0;
@@ -1101,9 +1182,12 @@ static int lcm_disable(struct drm_panel *panel)
 
 static int lcm_unprepare(struct drm_panel *panel)
 {
+	pr_err("ARESDBG panel: lcm_unprepare enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 	pr_info("%s+\n", __func__);
+	if (ares_keep_panel_on)
+		return 0;
 	if (!ctx->prepared)
 		return 0;
 
@@ -1111,26 +1195,30 @@ static int lcm_unprepare(struct drm_panel *panel)
 	usleep_range(10, 10 + 10);
 
 	/*Power off VCI_3P0*/
-	pmic_set_register_value(PMIC_RG_VIBR_VOSEL, 0xB);
-	pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 0);
+	if (disp_vci)
+		regulator_disable(disp_vci);
 
 	/*disable regulator*/
 	/*wl2866d0-dvdd2 regulator enable before disable*/
-	if (0 == wl2866d0_dvdd2_off) {
-		pr_info("we first enable regulator before disable wl2866d0-dvdd2 in the first time, %s\n", __func__);
-		ret = regulator_enable(disp_dvdd);
+	if (!disp_dvdd) {
+		pr_info("disp_dvdd unavailable, skip disable in %s\n", __func__);
+	} else {
+		if (0 == wl2866d0_dvdd2_off) {
+			pr_info("we first enable regulator before disable wl2866d0-dvdd2 in the first time, %s\n", __func__);
+			ret = regulator_enable(disp_dvdd);
+			if (ret < 0)
+				pr_err("enable regulator disp_dvdd fail in the first time, ret = %d\n", ret);
+			wl2866d0_dvdd2_off = 1;
+		}
+		ret = regulator_disable(disp_dvdd);
 		if (ret < 0)
-			pr_err("enable regulator disp_dvdd fail in the first time, ret = %d\n", ret);
-		wl2866d0_dvdd2_off = 1;
+			pr_err("disable regulator disp_dvdd fail, ret = %d\n", ret);
 	}
-	ret = regulator_disable(disp_dvdd);
-	if (ret < 0)
-		pr_err("disable regulator disp_dvdd fail, ret = %d\n", ret);
 
 	usleep_range(10, 10 + 10);
 
-	pmic_set_register_value(PMIC_RG_VM18_VOSEL, 0x0C);
-	pmic_set_register_value(PMIC_RG_LDO_VM18_EN, 0);
+	if (disp_vm18)
+		regulator_disable(disp_vm18);
 
 	ctx->error = 0;
 	ctx->prepared = false;
@@ -1150,6 +1238,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 
 static int lcm_prepare(struct drm_panel *panel)
 {
+	pr_err("ARESDBG panel: lcm_prepare enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 
@@ -1157,21 +1246,71 @@ static int lcm_prepare(struct drm_panel *panel)
 	if (ctx->prepared)
 		return 0;
 
-        /*OLED_VDDI_VM18_EN*/
-	pmic_set_register_value(PMIC_RG_VM18_VOSEL, 0x0C);
-	pmic_set_register_value(PMIC_RG_LDO_VM18_EN, 1);
+	if (ares_skip_first_power && !ctx->prepared) {
+		pr_err("ARESDBG panel: first prepare, leaving the rails as LK left them\n");
+		ctx->prepared = true;
+		return 0;
+	}
+
+	/*OLED_VDDI_VM18_EN*/
+	if (disp_vm18) {
+		int vret = regulator_set_voltage(disp_vm18, 1800000, 1800000);
+
+		if (vret < 0)
+			pr_err("set disp_vm18 1.8V fail, ret = %d\n", vret);
+		vret = regulator_enable(disp_vm18);
+		if (vret < 0)
+			pr_err("enable disp_vm18 fail, ret = %d\n", vret);
+	} else {
+		pr_err("disp_vm18 unavailable, VDDI not powered\n");
+	}
 	usleep_range(20 * 1000, 20 * 1000 + 10);
 
 	/*OLED_DVDD_1P2_EN*/
-	/*enable regulator*/
-	ret = regulator_enable(disp_dvdd);
-	if (ret < 0)
-		pr_err("enable regulator disp_dvdd fail, ret = %d\n", ret);
+	/*
+	 * At probe time the wl2866d1 supply behind "dvdd" was not registered
+	 * yet (regulator_get_optional returned -EPROBE_DEFER), so the rail was
+	 * never enabled and the panel's 1.2V core stayed off: no DSI reception,
+	 * no DSC decode, black screen and no backlight.  Retry now that we are
+	 * actually powering the panel.
+	 */
+	if (!disp_dvdd && ctx->dev) {
+		struct regulator *r = regulator_get_optional(ctx->dev, "dvdd");
+
+		if (!IS_ERR(r)) {
+			disp_dvdd = r;
+			pr_err("ARESDBG panel: dvdd acquired at prepare time\n");
+		} else {
+			pr_err("ARESDBG panel: dvdd still unavailable (%ld)\n",
+			       PTR_ERR(r));
+		}
+	}
+	if (disp_dvdd) {
+		int vret = regulator_set_voltage(disp_dvdd, 1200000, 1200000);
+
+		if (vret < 0)
+			pr_err("set disp_dvdd 1.2V fail, ret = %d\n", vret);
+		ret = regulator_enable(disp_dvdd);
+		pr_err("ARESDBG panel: dvdd enable ret=%d\n", ret);
+		if (ret < 0)
+			pr_err("enable regulator disp_dvdd fail, ret = %d\n", ret);
+	} else {
+		pr_err("disp_dvdd unavailable, DVDD not touched by kernel\n");
+	}
 	usleep_range(5 * 1000, 5 * 1000 + 10);
 
 	/*Power on VCI_3P0*/
-	pmic_set_register_value(PMIC_RG_VIBR_VOSEL, 0xB);
-	pmic_set_register_value(PMIC_RG_LDO_VIBR_EN, 1);
+	if (disp_vci) {
+		int vret = regulator_set_voltage(disp_vci, 3000000, 3000000);
+
+		if (vret < 0)
+			pr_err("set disp_vci 3.0V fail, ret = %d\n", vret);
+		vret = regulator_enable(disp_vci);
+		if (vret < 0)
+			pr_err("enable disp_vci fail, ret = %d\n", vret);
+	} else {
+		pr_err("disp_vci unavailable, VCI not powered\n");
+	}
 
 	ret = ctx->error;
 	if (ret < 0)
@@ -1194,12 +1333,20 @@ static int lcm_prepare(struct drm_panel *panel)
 
 static int lcm_enable(struct drm_panel *panel)
 {
+	pr_err("ARESDBG panel: lcm_enable enter\n");
+	ares_dbg_panel = panel;
 	struct lcm *ctx = panel_to_lcm(panel);
 
+	pr_info("[LCM-DBG] lcm_enable entered, ctx->enabled=%d\n", ctx->enabled);
 	if (ctx->enabled)
 		return 0;
 
-	lcm_panel_init(ctx);
+	if (ares_skip_first_init && !ares_first_init_done) {
+		ares_first_init_done = true;
+		pr_err("ARESDBG panel: first enable, keeping the bootloader init\n");
+	} else {
+		lcm_panel_init(ctx);
+	}
 
 	if (ctx->backlight) {
 		ctx->backlight->props.power = FB_BLANK_UNBLANK;
@@ -1207,6 +1354,13 @@ static int lcm_enable(struct drm_panel *panel)
 	}
 
 	ctx->enabled = true;
+
+	if (ares_reinit_after_enable && panel == ares_dbg_panel &&
+	    ares_first_init_done && !ares_skip_first_init) {
+		ares_reinit_panel = panel;
+		INIT_DELAYED_WORK(&ares_reinit_work, ares_reinit_work_fn);
+		schedule_delayed_work(&ares_reinit_work, msecs_to_jiffies(150));
+	}
 
 	return 0;
 }
@@ -1261,6 +1415,15 @@ static struct mtk_panel_params ext_params = {
 	.lcm_color_mode = MTK_DRM_COLOR_MODE_DISPLAY_P3,
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
+	/*
+	 * ares: LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
+	 * set, and the working 4.19 driver never touches it.  The 6.12 driver
+	 * clears it whenever lp_perline_en is 0, which leaves the panel fed
+	 * nothing usable and the screen black even though OVL, DSC and the DSI
+	 * stream otherwise match 4.19 register for register.  Declare it so the
+	 * bit matches the state LK programmed.
+	 */
+	.lp_perline_en = 1,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
 	.dsc_params = {
 		.enable = 1,
@@ -1325,6 +1488,15 @@ static struct mtk_panel_params ext_params_120hz = {
 	.lcm_color_mode = MTK_DRM_COLOR_MODE_DISPLAY_P3,
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
+	/*
+	 * ares: LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
+	 * set, and the working 4.19 driver never touches it.  The 6.12 driver
+	 * clears it whenever lp_perline_en is 0, which leaves the panel fed
+	 * nothing usable and the screen black even though OVL, DSC and the DSI
+	 * stream otherwise match 4.19 register for register.  Declare it so the
+	 * bit matches the state LK programmed.
+	 */
+	.lp_perline_en = 1,
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
 	.dsc_params = {
 		.enable = 1,
@@ -1399,7 +1571,21 @@ static void get_panel_id(char *panel_id)
 static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 	void *handle, unsigned int level)
 {
+	pr_err("ARESDBG panel: lcm_setbacklight_cmdq enter\n");
 	char bl_tb[] = {0x51, 0x07, 0xff};
+
+	/*
+	 * ares: never let the panel backlight be switched off.  TWRP blanks the
+	 * screen on boot (TW_SCREEN_BLANK_ON_BOOT) by writing brightness 0 right
+	 * after it has drawn its UI, and it never restores it, so the display
+	 * stayed dark although the DSI stream and the framebuffer were fine.
+	 * Clamp a zero request to full brightness instead.
+	 */
+	if (level == 0) {
+		pr_info("%s: brightness 0 requested, keeping panel lit\n", __func__);
+		level = 2047;
+	}
+
 	if (level) {
 		bl_tb0[1] = (level >> 8) & 0xFF;
 		bl_tb0[2] = level & 0xFF;
@@ -1817,7 +2003,7 @@ static void mode_switch_60_to_120(struct drm_panel *panel,
 		lcm_dcs_write_seq_static(ctx, 0xC3, 0x94, 0x01, 0x8F, 0xD0, 0x20, 0x01, 0x00);
 		ctx->dynamic_fps = 120;
 
-		/* mi_disp notifier chain: 6.12 的 mi_disp API 已变，暂时不发通知 */
+		/* mi_disp notifier chain: the 6.12 mi_disp API changed; skip for now. */
 	}
 	/* add for display fps count */
 	dsi_panel_fps_count(ctx, 120, 1);
@@ -1842,7 +2028,7 @@ static void mode_switch_120_to_60(struct drm_panel *panel,
 		lcm_dcs_write_seq_static(ctx, 0xC3, 0x8C, 0x01, 0x98, 0xD0, 0x20, 0x01, 0x00);
 		ctx->dynamic_fps = 60;
 
-		/* mi_disp notifier chain: 6.12 的 mi_disp API 已变，暂时不发通知 */
+		/* mi_disp notifier chain: the 6.12 mi_disp API changed; skip for now. */
 	}
 	/* add for display fps count */
 	dsi_panel_fps_count(ctx, 60, 1);
@@ -3170,6 +3356,9 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->dev = dev;
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
+	/* 6.x keeps EOT packets on unless MIPI_DSI_MODE_NO_EOT_PACKET is set,
+	 * so 4.19's MIPI_DSI_MODE_EOT_PACKET has no 6.x equivalent and is not
+	 * needed here. */
 	dsi->mode_flags = MIPI_DSI_MODE_LPM |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
 
@@ -3189,15 +3378,49 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(ctx->reset_gpio);
 	}
 
-	/* get regulator dvdd*/
-	disp_dvdd = regulator_get(dev, "dvdd");
-	if (IS_ERR(disp_dvdd)) { /* handle return value */
+	/*
+	 * "dvdd" is the panel's 1.2V core rail, supplied by wl2866d1 on i2c4.
+	 * It registers several seconds after this probe, so keep 4.19's
+	 * behaviour: return the error (-EPROBE_DEFER) and let probe be retried.
+	 * Swallowing it here leaves the panel unpowered - no DSI reception, no
+	 * DSC decode, black screen and no backlight.
+	 */
+	/*
+	 * wl2866d1 (i2c4) registers its regulators only if its PID read
+	 * succeeds; that transfer currently times out, so "dvdd" stays
+	 * unresolvable (-EPROBE_DEFER) forever.  Returning the error here would
+	 * defer this probe for good and the DSI would wait for the panel
+	 * forever ("Waiting for bridge or panel driver"), so continue without
+	 * it and retry at lcm_prepare() time.
+	 */
+	disp_dvdd = regulator_get_optional(dev, "dvdd");
+	if (IS_ERR(disp_dvdd)) {
 		ret = PTR_ERR(disp_dvdd);
-		pr_err("get disp_dvdd fail, error: %d\n", ret);
-		return ret;
+		pr_err("get disp_dvdd fail, error: %d (continuing without it)\n",
+		       ret);
+		disp_dvdd = NULL;
 	}
 
-	/* 6.12 去掉了 of_get_named_gpio_flags；ESD 只影响自检，先只取 gpio 编号 */
+	/*
+	 * ares: the vendor code poked PMIC_RG_LDO_VM18_EN / PMIC_RG_LDO_VIBR_EN
+	 * through pmic_set_register_value(), which does not exist in 6.12 and
+	 * was stubbed out as a no-op.  Use the regulator framework instead so
+	 * the panel really gets VDDI (1.8V) and VCI (3.0V); without them the
+	 * panel stays dead, never emits TE and the display stays black.
+	 */
+	disp_vm18 = regulator_get(NULL, "vm18");
+	if (IS_ERR(disp_vm18)) {
+		pr_err("get disp_vm18 fail, error: %ld\n", PTR_ERR(disp_vm18));
+		disp_vm18 = NULL;
+	}
+	disp_vci = regulator_get(NULL, "vibr");
+	if (IS_ERR(disp_vci)) {
+		pr_err("get disp_vci fail, error: %ld\n", PTR_ERR(disp_vci));
+		disp_vci = NULL;
+	}
+
+	/* 6.12 dropped of_get_named_gpio_flags(); ESD only affects self-check,
+	 * so just fetch the gpio number here. */
 	ext_params.err_flag_irq_gpio = of_get_named_gpio(
 			dev->of_node, "mi,esd-err-irq-gpio", 0);
 	ext_params.err_flag_irq_flags = 0;
@@ -3205,8 +3428,16 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ext_params_120hz.err_flag_irq_gpio = ext_params.err_flag_irq_gpio;
 	ext_params_120hz.err_flag_irq_flags = ext_params.err_flag_irq_flags;
 
-	ctx->prepared = true;
-	ctx->enabled = true;
+	/*
+	 * ares: keep these false so lcm_prepare()/lcm_enable() really run.
+	 * The vendor value (true) assumes LK already sent the panel init
+	 * sequence including TEON (0x35).  On this port LK leaves DSI on but
+	 * never enables TE, so with prepared/enabled pre-set both hooks
+	 * return immediately, no TEON is ever sent, GCE keeps waiting on
+	 * disp_wait_dsi0_te (event 641) and nothing is ever displayed.
+	 */
+	ctx->prepared = false;
+	ctx->enabled = false;
 
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
 	ctx->panel_info = panel_name;
