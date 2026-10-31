@@ -172,6 +172,22 @@ static struct nl_rpmb_send_req nl_rpmb_req;
 static bool use_mitee = true;
 
 /*
+ * -1: follow androidboot.tee_type from the device tree
+ *  0: always use the older bare-u32 GET_CNT reply
+ *  1: always use the Microtrust frame reply
+ * Writable at /sys/module/rpmb_mtk/parameters/use_mitee and readable back, so
+ * the decision made at probe time can be checked from userspace.
+ */
+static int use_mitee_override = -1;
+module_param_named(use_mitee, use_mitee_override, int, 0644);
+MODULE_PARM_DESC(use_mitee,
+		 "RPMB SOTER reply shape: -1 follow device tree, 0 bare u32, 1 mitee frame");
+
+/* read-only view of the path that rpmb_init() actually selected */
+module_param_named(use_mitee_now, use_mitee, bool, 0444);
+MODULE_PARM_DESC(use_mitee_now, "effective RPMB SOTER reply shape (read-only)");
+
+/*
  * ioctl numbers of the RPMB character device.
  *
  * The SOTER_* values are the ABI tee-supplicant (the Microtrust userspace
@@ -3564,6 +3580,50 @@ static int dt_get_boot_type(void)
 }
 
 #define RPMB_DEV  MKDEV(MAJOR(dev), 0U)
+/*
+ * Decide which TEE told us to talk RPMB: androidboot.tee_type=1 means
+ * Microtrust/mitee, anything else the older bare-u32 path.
+ *
+ * 4.19 parsed this out of saved_command_line.  6.12 does not export that
+ * symbol (importing the module then fails with "Unknown symbol
+ * saved_command_line"), but the bootloader command line is also published as
+ * /chosen/bootargs in the device tree, and the of_* helpers are exported.
+ *
+ * Absent parameter means mitee, which is what the 4.19 ares tree did.
+ */
+static bool rpmb_tee_type_is_mitee(void)
+{
+	struct device_node *chosen;
+	const char *bootargs, *p;
+	bool mitee = true;
+
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen) {
+		MSG(INFO, "%s: no /chosen node, assuming mitee\n", __func__);
+		return mitee;
+	}
+
+	bootargs = of_get_property(chosen, "bootargs", NULL);
+	if (!bootargs) {
+		MSG(INFO, "%s: /chosen has no bootargs, assuming mitee\n",
+		    __func__);
+	} else {
+		p = strstr(bootargs, "androidboot.tee_type=");
+		if (!p) {
+			MSG(INFO, "%s: androidboot.tee_type absent, assuming mitee\n",
+			    __func__);
+		} else {
+			p += strlen("androidboot.tee_type=");
+			mitee = (*p == '1');
+			MSG(INFO, "%s: found androidboot.tee_type=%c -> use_mitee=%d\n",
+			    __func__, *p, mitee);
+		}
+	}
+
+	of_node_put(chosen);
+	return mitee;
+}
+
 static int __init rpmb_init(void)
 {
 	int alloc_ret;
@@ -3581,16 +3641,17 @@ static int __init rpmb_init(void)
 	MSG(INFO, "%s start\n", __func__);
 
 	/*
-	 * Pick the RPMB reply shape for RPMB_IOCTL_SOTER_GET_CNT from the TEE
-	 * that the bootloader selected: androidboot.tee_type=1 means
-	 * Microtrust/mitee, anything else the older bare-u32 path.
-	 *
-	 * The value is fixed here instead of being parsed out of the kernel
-	 * command line: 6.12 does not export saved_command_line (insmod fails
-	 * with "Unknown symbol saved_command_line"), and ares always boots with
-	 * androidboot.tee_type=1, which is what use_mitee defaults to.
+	 * Pick the RPMB reply shape for RPMB_IOCTL_SOTER_GET_CNT: an explicit
+	 * use_mitee= override wins, otherwise follow the bootloader's
+	 * androidboot.tee_type read out of /chosen/bootargs.
 	 */
-	use_mitee = true;
+	if (use_mitee_override >= 0) {
+		use_mitee = !!use_mitee_override;
+		MSG(INFO, "%s: use_mitee forced to %d by the module parameter\n",
+		    __func__, use_mitee);
+	} else {
+		use_mitee = rpmb_tee_type_is_mitee();
+	}
 	MSG(INFO, "%s, use_mitee is %d\n", __func__, use_mitee);
 
 	alloc_ret = alloc_chrdev_region(&dev, 0, 1, RPMB_NAME);
