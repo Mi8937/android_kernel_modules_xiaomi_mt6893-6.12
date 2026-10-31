@@ -61,7 +61,15 @@ static struct mmc_host *mtk_mmc_host[] = {NULL};
 
 /* #define __RPMB_MTK_DEBUG_MSG */
 /* #define __RPMB_MTK_DEBUG_HMAC_VERIFY */
-#define __RPMB_KERNEL_NL_SUPPORT
+/*
+ * ares: do not route RPMB through generic netlink.  __RPMB_KERNEL_NL_SUPPORT
+ * hands every request to a userspace "rpmb_genl" proxy that only exists in the
+ * Android vendor image; recovery has no such proxy, so every request fails
+ * with "rpmb genl not ready" and keymaster cannot read the write counter.
+ * 4.19 issues the RPMB commands straight through the UFS driver, and recovery
+ * needs the same behaviour.
+ */
+/* #define __RPMB_KERNEL_NL_SUPPORT */
 #define __RPMB_IOCTL_SUPPORT
 
 /* TEE usage */
@@ -142,6 +150,15 @@ static struct nl_rpmb_send_req nl_rpmb_req;
  */
 #ifndef MAX_RPMB_TRANSFER_BLK
 #define MAX_RPMB_TRANSFER_BLK (1U)
+#endif
+
+/*
+ * Largest SOTER frame buffer handed over by userspace.  tee-supplicant reads
+ * and writes RPMB in batches (16 KiB = 32 frames at a time), so the buffer has
+ * to hold more than one frame; 4.19 uses the same 24 KiB ceiling.
+ */
+#ifndef RPMB_DATA_BUFF_SIZE
+#define RPMB_DATA_BUFF_SIZE (1024 * 24)
 #endif
 
 #define RPMB_NAME "rpmb"
@@ -268,6 +285,7 @@ enum {
 #define DBG_EVT_ALL  (0xffffffffU)
 
 static u32 dbg_evt = (DBG_EVT_INFO | DBG_EVT_WRN | DBG_EVT_ERR);
+module_param(dbg_evt, uint, 0644);
 #define DBG_EVT_MASK (dbg_evt)
 
 #define MSG(evt, fmt, args...) \
@@ -2729,7 +2747,7 @@ static int rpmb_get_key(enum ufs_key_type type, u8 *key)
  *
  * The buffer keeps the ABI layout, i.e. the 4-byte length field followed by
  * the frame itself, so the frame starts at "buf + sizeof(u32)".  It is one
- * u32 larger than a frame, otherwise a full 512-byte frame overflows it.
+ * u32 larger than a batch, as tee-supplicant transfers up to 16 KiB at a time.
  */
 static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
 {
@@ -2739,10 +2757,13 @@ static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
 	if (copy_from_user(&size, arg, sizeof(size)))
 		return ERR_PTR(-EFAULT);
 
-	if (size == 0 || size > RPMB_SZ_FRAME)
+	if (size == 0 || size > RPMB_DATA_BUFF_SIZE) {
+		MSG(ERR, "%s: invalid frame length %u (max %u)\n", __func__,
+		    size, (unsigned int)RPMB_DATA_BUFF_SIZE);
 		return ERR_PTR(-EINVAL);
+	}
 
-	frame = kzalloc(RPMB_SZ_FRAME + sizeof(u32), GFP_KERNEL);
+	frame = kzalloc(size + sizeof(u32), GFP_KERNEL);
 	if (!frame)
 		return ERR_PTR(-ENOMEM);
 
@@ -2819,6 +2840,13 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 		MSG(ERR, "%s, copy from user failed: %x\n", __func__, err);
 		return -EFAULT;
 	}
+	{
+		u32 pfx = 0;
+
+		if (!copy_from_user(&pfx, (void *)arg, sizeof(pfx)))
+			pr_notice("[rpmb] %s: cmd=%u arg_prefix=%u data_len=%u\n",
+				  __func__, cmd, pfx, param.data_len);
+	}
 	MSG(DBG_INFO, "%s: cmd=%d", __func__, cmd);
 
 	switch (cmd) {
@@ -2863,7 +2891,9 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 				break;
 			}
 
-			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, NULL, frame);
+			/* the frame starts behind the 4-byte length field */
+			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, NULL,
+						  frame + sizeof(u32));
 			if (err)
 				MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
 				    __func__, err);
@@ -3553,17 +3583,14 @@ static int __init rpmb_init(void)
 	/*
 	 * Pick the RPMB reply shape for RPMB_IOCTL_SOTER_GET_CNT from the TEE
 	 * that the bootloader selected: androidboot.tee_type=1 means
-	 * Microtrust/mitee, anything else the older bare-u32 path.  Default to
-	 * mitee when the parameter is absent, as the 4.19 ares tree did.
+	 * Microtrust/mitee, anything else the older bare-u32 path.
+	 *
+	 * The value is fixed here instead of being parsed out of the kernel
+	 * command line: 6.12 does not export saved_command_line (insmod fails
+	 * with "Unknown symbol saved_command_line"), and ares always boots with
+	 * androidboot.tee_type=1, which is what use_mitee defaults to.
 	 */
-	{
-		char *ptr = strstr(saved_command_line, "androidboot.tee_type=");
-
-		if (ptr)
-			use_mitee = (*(ptr + strlen("androidboot.tee_type=")) == '1');
-		else
-			use_mitee = true;
-	}
+	use_mitee = true;
 	MSG(INFO, "%s, use_mitee is %d\n", __func__, use_mitee);
 
 	alloc_ret = alloc_chrdev_region(&dev, 0, 1, RPMB_NAME);
