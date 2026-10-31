@@ -2902,8 +2902,12 @@ bool mtk_drm_top_clk_isr_get(char *master)
 
 	spin_lock_irqsave(&top_clk_lock, flags);
 	if (atomic_read(&top_clk_ref) <= 0) {
-		DDPPR_ERR("%s, top clk off at %s\n",
-			  __func__, master ? master : "NULL");
+		/*
+		 * Rate limited: before the master driver probes this fires for
+		 * every interrupt of an already enabled display IRQ.
+		 */
+		pr_err_ratelimited("%s, top clk off at %s\n",
+				   __func__, master ? master : "NULL");
 		spin_unlock_irqrestore(&top_clk_lock, flags);
 		return false;
 	}

@@ -118,6 +118,8 @@ struct mtk_disp_postmask {
 	const struct mtk_disp_postmask_data *data;
 	unsigned int underflow_cnt;
 	unsigned int abnormal_cnt;
+	int irq;
+	bool irq_masked;
 };
 
 static irqreturn_t mtk_postmask_irq_handler(int irq, void *dev_id)
@@ -128,8 +130,16 @@ static irqreturn_t mtk_postmask_irq_handler(int irq, void *dev_id)
 	unsigned int ret = 0;
 
 	if (mtk_drm_top_clk_isr_get("postmask_irq") == false) {
-		DDPIRQ("%s, top clk off\n", __func__);
-		return IRQ_NONE;
+		/*
+		 * Top clocks are off, so INTSTA cannot be cleared here.  Mask the
+		 * line instead of returning IRQ_NONE, otherwise a level
+		 * interrupt re-enters this handler forever and floods printk.
+		 */
+		if (!priv->irq_masked) {
+			priv->irq_masked = true;
+			disable_irq_nosync(priv->irq);
+		}
+		return IRQ_HANDLED;
 	}
 
 	val = readl(postmask->regs + DISP_POSTMASK_INTSTA);
@@ -411,7 +421,19 @@ static int mtk_postmask_io_cmd(struct mtk_ddp_comp *comp,
 static void mtk_postmask_start(struct mtk_ddp_comp *comp,
 			       struct cmdq_pkt *handle)
 {
+	struct mtk_disp_postmask *priv =
+		container_of(comp, struct mtk_disp_postmask, ddp_comp);
+
 	DDPDBG("%s\n", __func__);
+
+	/*
+	 * The top clocks are on by the time a pipe is started, so the handler
+	 * can read/ack INTSTA from here on.
+	 */
+	if (priv->irq_masked) {
+		priv->irq_masked = false;
+		enable_irq(priv->irq);
+	}
 
 	mtk_postmask_io_cmd(comp, handle, IRQ_LEVEL_ALL, NULL);
 
@@ -422,7 +444,15 @@ static void mtk_postmask_start(struct mtk_ddp_comp *comp,
 static void mtk_postmask_stop(struct mtk_ddp_comp *comp,
 			      struct cmdq_pkt *handle)
 {
+	struct mtk_disp_postmask *priv =
+		container_of(comp, struct mtk_disp_postmask, ddp_comp);
+
 	DDPDBG("%s\n", __func__);
+
+	if (!priv->irq_masked) {
+		priv->irq_masked = true;
+		disable_irq_nosync(priv->irq);
+	}
 
 
 	cmdq_pkt_write(handle, comp->cmdq_base,
@@ -553,6 +583,7 @@ static int mtk_disp_postmask_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, priv);
+	priv->irq = irq;
 
 	ret = devm_request_irq(dev, irq, mtk_postmask_irq_handler,
 			       IRQF_TRIGGER_NONE | IRQF_SHARED, dev_name(dev),
@@ -563,6 +594,17 @@ static int mtk_disp_postmask_probe(struct platform_device *pdev)
 				irq, ret, comp_id);
 		return ret;
 	}
+
+	/*
+	 * LK has the postmask interrupt enabled already, but the top clocks are
+	 * only powered by mtk_drm_get_top_clk() when the master DRM driver
+	 * probes - which may still be deferred here.  An interrupt arriving in
+	 * that window cannot be acknowledged (INTSTA lives behind the display
+	 * clock domain) and would re-enter the handler forever, so hold the
+	 * line masked at the GIC until mtk_postmask_start() re-arms it.
+	 */
+	disable_irq_nosync(irq);
+	priv->irq_masked = true;
 
 	pm_runtime_enable(dev);
 
