@@ -33,3 +33,6 @@ obj-$(CONFIG_REGULATOR_WL2866D) += wl2866d.o
 
 # r315 (ares): MT6359P PMIC regulator —— 提供 ldo-vemc 等，UFS/eMMC 的上电依赖
 obj-$(CONFIG_REGULATOR_MT6359P) += mt6359p-regulator.o
+
+# MT6360 SubPMIC LDOs (ldo5/mt_pmic_vmch_ldo_reg = touch + SD vdd)
+obj-$(CONFIG_DEVICE_MODULES_REGULATOR_MT6360) += mt6360-regulator.o
