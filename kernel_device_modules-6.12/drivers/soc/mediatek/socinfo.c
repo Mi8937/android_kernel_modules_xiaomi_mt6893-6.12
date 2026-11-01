@@ -10,6 +10,8 @@
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/of.h>
+#include <linux/module.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -62,10 +64,30 @@ static void socinfo_struct_init(void)
 	memset(socinfo.country, 0, sizeof(socinfo.country));
 }
 
+
+/*
+ * saved_command_line is not exported to modules on 6.12; read the same string
+ * from the device tree like the other vendor modules do.
+ */
+static const char *socinfo_bootargs(void)
+{
+	struct device_node *np;
+	const char *args = NULL;
+
+	np = of_find_node_by_path("/chosen");
+	if (np) {
+		args = of_get_property(np, "bootargs", NULL);
+		of_node_put(np);
+	}
+
+	return args ? args : "";
+}
+
 static int __init socinfo_init(void)
 {
-	char *hwversion_ptr = strstr(saved_command_line, HWINFO_CMDLINE);
-	char *hwcountry_ptr = strstr(saved_command_line, HWCOUNTRY_CMDLINE);
+	const char *cmdline = socinfo_bootargs();
+	const char *hwversion_ptr = strstr(cmdline, HWINFO_CMDLINE);
+	const char *hwcountry_ptr = strstr(cmdline, HWCOUNTRY_CMDLINE);
 	int n;
 
 	socinfo_struct_init();
@@ -97,4 +119,6 @@ static int __init socinfo_init(void)
 
 	return 0;
 }
-subsys_initcall(socinfo_init);
+module_init(socinfo_init);
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Xiaomi HWID interface");
