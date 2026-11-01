@@ -38,7 +38,7 @@ struct log_rb {
 	volatile char aeskey[KEY_LENGTH];
 	volatile char reserved[RESERVED_LENGTH];
 	bool rt_log_init;//if runtime log
-	volatile char data[0];
+	volatile char data[];
 } __packed;
 
 struct mitee_memlog_state {
