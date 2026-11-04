@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# The shim headers live in legacy/include.  $(srctree) refers to the core kernel
-# tree for this external module tree, so the include path is spelled out; this
-# can be relative again once the port is complete.
-ccflags-y += -I/root/mt6893_mainline/android_kernel_modules_xiaomi_mt6893-6.12/kernel_device_modules-6.12/drivers/gpu/drm/mediatek/legacy/include
-ccflags-y += -I/root/mt6893_mainline/android_kernel_modules_xiaomi_mt6893-6.12/kernel_device_modules-6.12/drivers/gpu/drm/mediatek/legacy
-ccflags-y += -I/root/mt6893_mainline/android_kernel_modules_xiaomi_mt6893-6.12/kernel_device_modules-6.12/drivers/gpu/drm/mediatek/mediatek_v2
-ccflags-y += -I/root/mt6893_mainline/android_kernel_modules_xiaomi_mt6893-6.12/kernel_device_modules-6.12/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp
-ccflags-y += -I/root/mt6893_mainline/android_kernel_xiaomi_mt6893/drivers/gpu/drm
+# Shim headers live in legacy/include.  $(src) is this directory, so the module
+# is relocatable; mediatek_v2 is reached through $(DEVICE_MODULES_PATH) the same
+# way the other vendor modules in this tree do it.
+ccflags-y += -I$(src)/include
+ccflags-y += -I$(src)
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2
 
 mediatek-drm-legacy-y := \
 	mtk_drm_drv.o \
