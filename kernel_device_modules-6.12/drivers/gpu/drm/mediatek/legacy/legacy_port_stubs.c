@@ -66,8 +66,6 @@ struct mi_disp_notifier g_notify_data;
 
 
 /* More helpers expected from neighbouring MTK modules. */
-int mipi_volt(void *a, ...);
-int mipi_volt(void *a, ...) { return 0; }
 
 
 
@@ -192,10 +190,6 @@ unsigned long free_reserved_area(void *start, void *end, int poison,
 }
 
 /* Provided for panel/gateic/panel-drv once mediatek_v2 is disabled. */
-EXPORT_SYMBOL(mtk_ddic_dsi_read_cmd);
-EXPORT_SYMBOL(mtk_ddic_dsi_send_cmd);
-EXPORT_SYMBOL(mtk_dprec_logger_pr);
-EXPORT_SYMBOL(mtk_lcm_dsi_ddic_handler);
 
 /*
  * Backlight routing helpers that mediatek_v2 provided to the leds drivers.

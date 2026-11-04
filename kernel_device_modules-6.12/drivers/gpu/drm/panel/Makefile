@@ -51,7 +51,12 @@ mediatek-drm-gateic-y := mtk_drm_panel_i2c.o \
 # no drm dev -> recovery "timeout wait for graphics" -> hang -> AP_WDT reboot
 # loop (real-device 2026-08-12). alps builds it on mt6895 (removed only for
 # mt6768/mt6893/mt6765); module name matches alps mgk_64.bzl.
-obj-m += mediatek-drm-panel-drv.o
+# mediatek-drm-panel-drv is the mediatek_v2 panel framework: its helpers
+# call mtk_lcm_dsi_ddic_handler(), which only mediatek_v2/mtk_dsi.c
+# provides.  With CONFIG_DRM_MEDIATEK_V2 off (the legacy display stack)
+# nothing pulls it in, and building it would only add a module that can
+# never resolve its symbols at load time.
+obj-$(CONFIG_DRM_MEDIATEK_V2) += mediatek-drm-panel-drv.o
 mediatek-drm-panel-drv-y := mtk_drm_panel_drv.o \
 	mtk_drm_panel_drv_dsi.o \
 	mtk_drm_panel_drv_dpi.o \

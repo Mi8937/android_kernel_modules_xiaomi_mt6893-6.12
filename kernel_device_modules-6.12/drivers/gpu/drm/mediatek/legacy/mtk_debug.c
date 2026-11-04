@@ -71,9 +71,11 @@ static struct proc_dir_entry *mtkfb_debug_procfs;
 #endif
 static struct drm_device *drm_dev;
 bool g_mobile_log;
+EXPORT_SYMBOL(g_mobile_log);
 bool g_fence_log;
 bool g_irq_log;
 bool g_detail_log;
+EXPORT_SYMBOL(g_detail_log);
 bool g_trace_log;
 unsigned int mipi_volt;
 unsigned int disp_met_en;
@@ -317,6 +319,7 @@ int mtk_dprec_logger_pr(unsigned int type, char *fmt, ...)
 
 	return n;
 }
+EXPORT_SYMBOL(mtk_dprec_logger_pr);
 
 int mtk_dprec_logger_get_buf(enum DPREC_LOGGER_PR_TYPE type, char *stringbuf,
 			     int len)
@@ -451,7 +454,6 @@ void display_enter_tui(void)
 	mtk_crtc_enter_tui(crtc);
 }
 EXPORT_SYMBOL(display_enter_tui);
-
 
 void display_exit_tui(void)
 {
@@ -905,6 +907,7 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 
 	return ret;
 }
+EXPORT_SYMBOL(mtk_ddic_dsi_send_cmd);
 
 int mtk_ddic_dsi_wait_te_send_cmd_no_lock(struct mtk_ddic_dsi_msg *cmd_msg,
 			bool blocking)
@@ -971,7 +974,6 @@ int mtk_ddic_dsi_wait_te_send_cmd_no_lock(struct mtk_ddic_dsi_msg *cmd_msg,
 
 	mtk_crtc_pkt_create(&cmdq_handle, crtc,
 			mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
-
 
 	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
 		mtk_crtc_wait_frame_done(mtk_crtc, cmdq_handle,
@@ -1105,7 +1107,6 @@ int mtk_ddic_dsi_wait_te_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 
 	mtk_crtc_pkt_create(&cmdq_handle, crtc,
 			mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
-
 
 	if (mtk_crtc_with_sub_path(crtc, mtk_crtc->ddp_mode))
 		mtk_crtc_wait_frame_done(mtk_crtc, cmdq_handle,
@@ -1245,6 +1246,7 @@ int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg)
 
 	return ret;
 }
+EXPORT_SYMBOL(mtk_ddic_dsi_read_cmd);
 
 void ddic_dsi_send_cmd_test(unsigned int case_num)
 {
@@ -2862,142 +2864,6 @@ static const struct file_operations debug_fops = {
 	.read = debug_read, .write = debug_write, .open = debug_open,
 };
 
-static const struct proc_ops debug_proc_ops = {
-	.proc_open = debug_open,
-	.proc_read = debug_read,
-	.proc_write = debug_write,
-};
-
-/*
- * 6.12: /proc files take struct proc_ops instead of struct file_operations.
- * The five knobs below are implemented on top of the same simple-attribute
- * accessors the debugfs twins use, so both interfaces stay identical.
- */
-static ssize_t mtk_dbg_read_u64(struct file *file, char __user *ubuf,
-				size_t count, loff_t *ppos,
-				int (*get)(void *data, u64 *val))
-{
-	char buf[32];
-	u64 val = 0;
-	int ret = get(NULL, &val);
-
-	if (ret)
-		return ret;
-
-	return simple_read_from_buffer(ubuf, count, ppos, buf,
-			scnprintf(buf, sizeof(buf), "%llu\n", val));
-}
-
-static ssize_t mtk_dbg_write_u64(struct file *file, const char __user *ubuf,
-				 size_t count, loff_t *ppos,
-				 int (*set)(void *data, u64 val))
-{
-	char buf[32];
-	u64 val;
-	int ret;
-
-	if (count == 0 || count >= sizeof(buf))
-		return -EINVAL;
-	if (copy_from_user(buf, ubuf, count))
-		return -EFAULT;
-	buf[count] = '\0';
-
-	ret = kstrtoull(buf, 0, &val);
-	if (ret)
-		return ret;
-
-	ret = set(NULL, val);
-	if (ret < 0)
-		return ret;
-
-	return count;
-}
-
-static ssize_t idletime_proc_read(struct file *file, char __user *ubuf,
-			    size_t count, loff_t *ppos)
-{
-	return mtk_dbg_read_u64(file, ubuf, count, ppos, idletime_get);
-}
-
-static ssize_t idletime_proc_write(struct file *file, const char __user *ubuf,
-			     size_t count, loff_t *ppos)
-{
-	return mtk_dbg_write_u64(file, ubuf, count, ppos, idletime_set);
-}
-
-static const struct proc_ops idletime_proc_ops = {
-	.proc_read = idletime_proc_read,
-	.proc_write = idletime_proc_write,
-};
-
-static ssize_t idlevfp_proc_read(struct file *file, char __user *ubuf,
-			    size_t count, loff_t *ppos)
-{
-	return mtk_dbg_read_u64(file, ubuf, count, ppos, idlevfp_get);
-}
-
-static ssize_t idlevfp_proc_write(struct file *file, const char __user *ubuf,
-			     size_t count, loff_t *ppos)
-{
-	return mtk_dbg_write_u64(file, ubuf, count, ppos, idlevfp_set);
-}
-
-static const struct proc_ops idlevfp_proc_ops = {
-	.proc_read = idlevfp_proc_read,
-	.proc_write = idlevfp_proc_write,
-};
-
-static ssize_t disp_met_proc_read(struct file *file, char __user *ubuf,
-			    size_t count, loff_t *ppos)
-{
-	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_met_get);
-}
-
-static ssize_t disp_met_proc_write(struct file *file, const char __user *ubuf,
-			     size_t count, loff_t *ppos)
-{
-	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_met_set);
-}
-
-static const struct proc_ops disp_met_proc_ops = {
-	.proc_read = disp_met_proc_read,
-	.proc_write = disp_met_proc_write,
-};
-
-static ssize_t disp_lfr_dbg_proc_read(struct file *file, char __user *ubuf,
-			    size_t count, loff_t *ppos)
-{
-	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_lfr_dbg_get);
-}
-
-static ssize_t disp_lfr_dbg_proc_write(struct file *file, const char __user *ubuf,
-			     size_t count, loff_t *ppos)
-{
-	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_lfr_dbg_set);
-}
-
-static const struct proc_ops disp_lfr_dbg_proc_ops = {
-	.proc_read = disp_lfr_dbg_proc_read,
-	.proc_write = disp_lfr_dbg_proc_write,
-};
-
-static ssize_t disp_lfr_params_proc_read(struct file *file, char __user *ubuf,
-			    size_t count, loff_t *ppos)
-{
-	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_lfr_params_get);
-}
-
-static ssize_t disp_lfr_params_proc_write(struct file *file, const char __user *ubuf,
-			     size_t count, loff_t *ppos)
-{
-	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_lfr_params_set);
-}
-
-static const struct proc_ops disp_lfr_params_proc_ops = {
-	.proc_read = disp_lfr_params_proc_read,
-	.proc_write = disp_lfr_params_proc_write,
-};
-
 static int idletime_set(void *data, u64 val)
 {
 	struct drm_crtc *crtc;
@@ -3158,6 +3024,142 @@ static int idlevfp_get(void *data, u64 *val)
 	return 0;
 }
 DEFINE_SIMPLE_ATTRIBUTE(idlevfp_fops, idlevfp_get, idlevfp_set, "%llu\n");
+
+static const struct proc_ops debug_proc_ops = {
+	.proc_open = debug_open,
+	.proc_read = debug_read,
+	.proc_write = debug_write,
+};
+
+/*
+ * 6.12: /proc files take struct proc_ops instead of struct file_operations.
+ * The five knobs below are implemented on top of the same simple-attribute
+ * accessors the debugfs twins use, so both interfaces stay identical.
+ */
+static ssize_t mtk_dbg_read_u64(struct file *file, char __user *ubuf,
+				size_t count, loff_t *ppos,
+				int (*get)(void *data, u64 *val))
+{
+	char buf[32];
+	u64 val = 0;
+	int ret = get(NULL, &val);
+
+	if (ret)
+		return ret;
+
+	return simple_read_from_buffer(ubuf, count, ppos, buf,
+			scnprintf(buf, sizeof(buf), "%llu\n", val));
+}
+
+static ssize_t mtk_dbg_write_u64(struct file *file, const char __user *ubuf,
+				 size_t count, loff_t *ppos,
+				 int (*set)(void *data, u64 val))
+{
+	char buf[32];
+	u64 val;
+	int ret;
+
+	if (count == 0 || count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	ret = kstrtoull(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	ret = set(NULL, val);
+	if (ret < 0)
+		return ret;
+
+	return count;
+}
+
+static ssize_t idletime_proc_read(struct file *file, char __user *ubuf,
+			    size_t count, loff_t *ppos)
+{
+	return mtk_dbg_read_u64(file, ubuf, count, ppos, idletime_get);
+}
+
+static ssize_t idletime_proc_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	return mtk_dbg_write_u64(file, ubuf, count, ppos, idletime_set);
+}
+
+static const struct proc_ops idletime_proc_ops = {
+	.proc_read = idletime_proc_read,
+	.proc_write = idletime_proc_write,
+};
+
+static ssize_t idlevfp_proc_read(struct file *file, char __user *ubuf,
+			    size_t count, loff_t *ppos)
+{
+	return mtk_dbg_read_u64(file, ubuf, count, ppos, idlevfp_get);
+}
+
+static ssize_t idlevfp_proc_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	return mtk_dbg_write_u64(file, ubuf, count, ppos, idlevfp_set);
+}
+
+static const struct proc_ops idlevfp_proc_ops = {
+	.proc_read = idlevfp_proc_read,
+	.proc_write = idlevfp_proc_write,
+};
+
+static ssize_t disp_met_proc_read(struct file *file, char __user *ubuf,
+			    size_t count, loff_t *ppos)
+{
+	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_met_get);
+}
+
+static ssize_t disp_met_proc_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_met_set);
+}
+
+static const struct proc_ops disp_met_proc_ops = {
+	.proc_read = disp_met_proc_read,
+	.proc_write = disp_met_proc_write,
+};
+
+static ssize_t disp_lfr_dbg_proc_read(struct file *file, char __user *ubuf,
+			    size_t count, loff_t *ppos)
+{
+	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_lfr_dbg_get);
+}
+
+static ssize_t disp_lfr_dbg_proc_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_lfr_dbg_set);
+}
+
+static const struct proc_ops disp_lfr_dbg_proc_ops = {
+	.proc_read = disp_lfr_dbg_proc_read,
+	.proc_write = disp_lfr_dbg_proc_write,
+};
+
+static ssize_t disp_lfr_params_proc_read(struct file *file, char __user *ubuf,
+			    size_t count, loff_t *ppos)
+{
+	return mtk_dbg_read_u64(file, ubuf, count, ppos, disp_lfr_params_get);
+}
+
+static ssize_t disp_lfr_params_proc_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	return mtk_dbg_write_u64(file, ubuf, count, ppos, disp_lfr_params_set);
+}
+
+static const struct proc_ops disp_lfr_params_proc_ops = {
+	.proc_read = disp_lfr_params_proc_read,
+	.proc_write = disp_lfr_params_proc_write,
+};
 
 void disp_dbg_probe(void)
 {
