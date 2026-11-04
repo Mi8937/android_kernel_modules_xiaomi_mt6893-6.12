@@ -230,7 +230,6 @@ static void ares_stub_comp_remove(struct platform_device *pdev)
 		}, \
 	};
 
-ARES_DECL_STUB_DRIVER(mtk_dmdp_aal_driver, "mediatek,mt6885-dmdp-aal")
 
 /*
  * Symbols the 6.12 panel/gateic/leds modules import from the display core.
