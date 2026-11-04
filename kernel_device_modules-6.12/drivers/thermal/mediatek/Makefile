@@ -19,6 +19,12 @@ ccflags-y += -DGPU_POWERCHK
 endif
 endif
 
+# ares: thermal_interface.c includes <gpufreq_v2.h> for the GPU
+# pre-throttle path; the header lives in the GPU gpufreq tree.
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/v2/include
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/v2_legacy/include
+
 obj-$(CONFIG_MTK_SOC_THERMAL)	+= soc_temp.o
 #obj-$(CONFIG_MTK_SOC_THERMAL_LVTS)	+= soc_temp_lvts.o
 #obj-$(CONFIG_MTK_MD_THERMAL)	+= md_cooling_all.o
@@ -29,7 +35,7 @@ obj-$(CONFIG_MTK_SOC_THERMAL)	+= soc_temp.o
 
 obj-$(CONFIG_MTK_THERMAL_IPI)	+= thermal_ipi.o
 
-#obj-$(CONFIG_MTK_THERMAL_INTERFACE)	+= thermal_interface.o
+obj-$(CONFIG_MTK_THERMAL_INTERFACE)	+= thermal_interface.o
 
 #obj-$(CONFIG_MTK_VTSKIN_THERMAL)	+= vtskin_temp.o
 

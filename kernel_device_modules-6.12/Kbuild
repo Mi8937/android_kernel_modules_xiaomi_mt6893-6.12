@@ -97,6 +97,12 @@ obj-y += drivers/devfreq/
 obj-y += drivers/dma-buf/heaps/
 
 obj-y += drivers/misc/mediatek/dcm/
+# ares: GPU chain providers that this module tree did not descend into.
+# qos exports qos_ipi_to_sspm_scmi_command() (gpu_bm QoS command);
+# dvfsrc exports mtk_dvfsrc_thernal_notify() (thermal_interface's
+# GPU pre-throttle path).
+obj-$(CONFIG_MTK_QOS_FRAMEWORK) += drivers/misc/mediatek/qos/
+obj-$(CONFIG_MTK_DVFSRC_HELPER) += drivers/misc/mediatek/dvfsrc/
 obj-y += drivers/misc/
 
 obj-y += sound/soc/codecs/

@@ -110,6 +110,7 @@ error:
 #endif
 	return -1;
 }
+EXPORT_SYMBOL(qos_ipi_to_sspm_scmi_command);
 EXPORT_SYMBOL_GPL(qos_ipi_to_sspm_scmi_command);
 
 
