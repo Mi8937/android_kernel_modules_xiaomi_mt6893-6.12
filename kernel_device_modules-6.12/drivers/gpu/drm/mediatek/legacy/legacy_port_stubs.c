@@ -49,21 +49,6 @@ int mi_disp_log_init(void)
 struct mtk_ddp_comp;
 
 
-int mtk_addon_get_scenario_data(void *a, void *b)
-{
-	return 0;
-}
-
-int mtk_addon_get_scenario_data_dual(void *a, void *b, void *c)
-{
-	return 0;
-}
-
-int mtk_addon_module_get_path(int module)
-{
-	return 0;
-}
-
 
 /* Panel notifier object referenced by the 4.19 panel parameter header. */
 struct mi_disp_notifier {
@@ -71,7 +56,6 @@ struct mi_disp_notifier {
 };
 struct mi_disp_notifier g_notify_data;
 
-long mtk_addon_disconnect_after(void) { return 0; }
 
 /*
  * Symbols the 4.19 core expected from neighbouring MTK display modules.  They
@@ -114,9 +98,6 @@ int mi_dsi_display_set_brightness(void *a, ...) { return 0; }
 int mi_dsi_display_wakeup_pending_doze_work(void *a, ...) { return 0; }
 
 /* auto stubs round 2 */
-int mtk_addon_connect_after(void *a, ...) { return 0; }
-int mtk_addon_connect_between(void *a, ...) { return 0; }
-int mtk_addon_disconnect_between(void *a, ...) { return 0; }
 
 /* auto stubs round 1 */
 
