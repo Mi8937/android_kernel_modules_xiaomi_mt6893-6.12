@@ -221,4 +221,15 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 #endif
 
 bool is_triple_disp(struct drm_mtk_layering_info *disp_info);
+
+/*
+ * 4.19 kept the HRT path helpers in
+ * drivers/misc/mediatek/video/common/layering_rule_base/v1.2/layering_rule_base.h;
+ * this kernel has no such header.  Only the getter the ported
+ * load_hrt_test_data() needs is carried over, with the original encoding.
+ */
+#ifndef HRT_GET_PATH_SCENARIO
+#define HRT_GET_PATH_SCENARIO(hrt_num) ((hrt_num & 0xFFFF0000) >> 16)
+#endif
+
 #endif

@@ -10,4 +10,17 @@
 
 #include "../mediatek_v2/mtk_panel_ext.h"
 
+
+/*
+ * 4.19 defined these in <drm/mediatek/mtk_panel_ext.h>.  mediatek_v2's 6.12
+ * header no longer carries them because its dynamic-FPS path encodes the
+ * changed parameter differently, but the ported DSI driver still builds the
+ * mask, so keep the 4.19 values.
+ */
+#ifndef DYNFPS_DSI_HFP
+#define DYNFPS_DSI_VFP		1
+#define DYNFPS_DSI_HFP		2
+#define DYNFPS_DSI_MIPI_CLK	4
+#endif
+
 #endif /* __MTK_LEGACY_PANEL_EXT_FORWARD_H */
