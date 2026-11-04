@@ -54,7 +54,6 @@ static inline void mm_qos_update_request(struct mm_qos_request *req,
 {
 }
 
-static inline void disp_met_set(void *handle, ...) { }
 
 static inline void mmdvfs_qos_get_freq(int id, unsigned int *freq)
 {
@@ -74,6 +73,12 @@ static inline void mmdvfs_mm_clock_switch(bool enable)
 }
 
 
+#if __has_include(<linux/soc/mediatek/mtk-pm-qos.h>)
+/* This tree ships the real MTK PM QoS header; use it instead of
+ * the fallback below so the two never define the same symbols.
+ */
+#include <linux/soc/mediatek/mtk-pm-qos.h>
+#else
 /*
  * MTK PM QoS API, from the 4.19 <linux/soc/mediatek/mtk-pm-qos.h>.
  *
@@ -107,5 +112,7 @@ static inline s32 mtk_pm_qos_request(int qos_id)
 {
 	return 0;
 }
+
+#endif /* __has_include(mtk-pm-qos.h) */
 
 #endif /* __MMDVFS_PMQOS_SHIM_H */

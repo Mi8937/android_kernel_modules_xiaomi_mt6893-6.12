@@ -6,6 +6,10 @@
 ccflags-y += -I$(src)/include
 ccflags-y += -I$(src)
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2
+# drm_internal.h lives in the kernel tree, not in the module tree
+ccflags-y += -I$(srctree)/drivers/gpu/drm
+# <drm/mediatek_drm.h> is this module tree's own uapi header
+ccflags-y += -I$(DEVICE_MODULES_PATH)/include/uapi
 
 mediatek-drm-legacy-y := \
 	mtk_drm_drv.o \
