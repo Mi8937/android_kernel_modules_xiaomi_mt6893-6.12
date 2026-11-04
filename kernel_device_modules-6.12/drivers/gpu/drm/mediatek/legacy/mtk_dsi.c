@@ -8436,10 +8436,11 @@ u32 PanelMaster_get_dsi_timing(struct mtk_dsi *dsi, enum MIPI_SETTING_TYPE type)
 	}
 	case MIPI_SSC_EN:
 	{
-		if (dsi->ext->params->ssc_disable)
-			dsi_val = 0;
-		else
+		/* 6.12 has ssc_enable where 4.19 had ssc_disable */
+		if (dsi->ext->params->ssc_enable)
 			dsi_val = 1;
+		else
+			dsi_val = 0;
 		return dsi_val;
 	}
 	default:
@@ -8454,9 +8455,8 @@ u32 PanelMaster_get_dsi_timing(struct mtk_dsi *dsi, enum MIPI_SETTING_TYPE type)
 
 u32 DSI_ssc_enable(struct mtk_dsi *dsi, u32 en)
 {
-	u32 disable = en ? 0 : 1;
-
-	dsi->ext->params->ssc_disable = disable;
+	/* 6.12 has ssc_enable where 4.19 had ssc_disable, opposite sense */
+	dsi->ext->params->ssc_enable = en ? 1 : 0;
 
 	return 0;
 }

@@ -24,3 +24,11 @@
 #endif
 
 #endif /* __MTK_LEGACY_PANEL_EXT_FORWARD_H */
+
+/*
+ * 4.19 declared this here (mtk_panel_ext.h:22): the DSI driver fills it in
+ * before notifying mi_disp, and the object itself lives in
+ * legacy_port_stubs.c.  mediatek_v2's 6.12 header has no such declaration.
+ */
+#include "mi_disp_notifier.h"
+extern struct mi_disp_notifier g_notify_data;

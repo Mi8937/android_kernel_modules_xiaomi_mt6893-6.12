@@ -222,7 +222,9 @@ static long fbconfig_ioctl(struct file *file, unsigned int cmd,
 
 		qos_info.vact = crtc->state->adjusted_mode.vdisplay;
 		qos_info.hact = crtc->state->adjusted_mode.hdisplay;
-		qos_info.vrefresh = crtc->state->adjusted_mode.vrefresh;
+		/* 6.12 removed the cached vrefresh field; compute it */
+		qos_info.vrefresh =
+			drm_mode_vrefresh(&crtc->state->adjusted_mode);
 		qos_info.vtotal = crtc->state->adjusted_mode.vtotal;
 		qos_info.htotal = crtc->state->adjusted_mode.htotal;
 		if (pm->pMtk_panel_params->data_rate > 0)
@@ -335,7 +337,8 @@ static long fbconfig_ioctl(struct file *file, unsigned int cmd,
 		/* but drm framework not support ssc anymore */
 		uint32_t ssc = pm->pMtk_panel_params->ssc_range;
 
-		if (pm->pMtk_panel_params->ssc_disable)
+		/* 6.12 has ssc_enable where 4.19 had ssc_disable */
+		if (!pm->pMtk_panel_params->ssc_enable)
 			ssc = 0;
 		ret = put_user(ssc, (unsigned long *)argp);
 		break;

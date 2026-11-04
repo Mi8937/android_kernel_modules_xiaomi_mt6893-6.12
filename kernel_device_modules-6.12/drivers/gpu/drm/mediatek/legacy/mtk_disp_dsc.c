@@ -523,60 +523,73 @@ static void mtk_dsc1_config(struct mtk_ddp_comp *comp,
 		mtk_ddp_write_relaxed(comp,	reg_val,
 			DISP_REG_DSC_PPS7 + DISP_REG_DSC1_OFFSET, handle);
 
-		if (dsc_params->rc_buf_thresh[0]) {
-			reg_val = (dsc_params->rc_buf_thresh[3] << 24) |
-				(dsc_params->rc_buf_thresh[2] << 16) |
-				(dsc_params->rc_buf_thresh[1] << 8) |
-				dsc_params->rc_buf_thresh[0];
+		/*
+		 * 6.12 replaced the flat rc_buf_thresh[]/rc_range_parameters[]
+		 * arrays with struct mtk_panel_dsc_ext_pps_cfg (pointer plus
+		 * count).  Program PPS8..PPS19 only when the panel supplies the
+		 * tables, which is the same condition as 4.19's
+		 * "rc_buf_thresh[0] != 0".
+		 */
+		if (dsc_params->ext_pps_cfg.enable &&
+		    dsc_params->ext_pps_cfg.rc_buf_thresh &&
+		    dsc_params->ext_pps_cfg.rc_buf_thresh_count >= 14 &&
+		    dsc_params->ext_pps_cfg.range_min_qp_count >= 15 &&
+		    dsc_params->ext_pps_cfg.range_max_qp_count >= 15 &&
+		    dsc_params->ext_pps_cfg.range_bpg_ofs_count >= 15) {
+			const unsigned int *rb =
+				dsc_params->ext_pps_cfg.rc_buf_thresh;
+			reg_val = (rb[3] << 24) |
+				(rb[2] << 16) |
+				(rb[1] << 8) |
+				rb[0];
 
 			mtk_ddp_write_relaxed(comp, reg_val,
 						DISP_REG_DSC_PPS8 + DISP_REG_DSC1_OFFSET, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[7] << 24) |
-				(dsc_params->rc_buf_thresh[6] << 16) |
-				(dsc_params->rc_buf_thresh[5] << 8) |
-				dsc_params->rc_buf_thresh[4];
+			reg_val = (rb[7] << 24) |
+				(rb[6] << 16) |
+				(rb[5] << 8) |
+				rb[4];
 
 			mtk_ddp_write_relaxed(comp, reg_val,
 						DISP_REG_DSC_PPS9 + DISP_REG_DSC1_OFFSET, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[11] << 24) |
-				(dsc_params->rc_buf_thresh[10] << 16) |
-				(dsc_params->rc_buf_thresh[9] << 8) |
-				dsc_params->rc_buf_thresh[8];
+			reg_val = (rb[11] << 24) |
+				(rb[10] << 16) |
+				(rb[9] << 8) |
+				rb[8];
 
 			mtk_ddp_write_relaxed(comp, reg_val,
 				DISP_REG_DSC_PPS10 + DISP_REG_DSC1_OFFSET, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[13] << 8)
-				| dsc_params->rc_buf_thresh[12];
+			reg_val = (rb[13] << 8)
+				| rb[12];
 
 			mtk_ddp_write_relaxed(comp, reg_val,
 						DISP_REG_DSC_PPS11 + DISP_REG_DSC1_OFFSET, handle);
 
 			//pps12~pps19
 			for (i = 0; i < 7; i++) {
-				reg_val = ((dsc_params->rc_range_parameters[i * 2 + 1]
-					.range_bpg_offset & 0x3f) << 26) |
-					((dsc_params->rc_range_parameters[i * 2 + 1].range_max_qp
+				reg_val = ((dsc_params->ext_pps_cfg.range_bpg_ofs[i * 2 + 1] & 0x3f) << 26) |
+					((dsc_params->ext_pps_cfg.range_max_qp[i * 2 + 1]
 						& 0x1f) << 21) |
-					((dsc_params->rc_range_parameters[i * 2 + 1].range_min_qp
+					((dsc_params->ext_pps_cfg.range_min_qp[i * 2 + 1]
 						& 0x1f) << 16) |
-					((dsc_params->rc_range_parameters[i * 2].range_bpg_offset
+					((dsc_params->ext_pps_cfg.range_bpg_ofs[i * 2]
 						& 0x3f) << 10) |
-					((dsc_params->rc_range_parameters[i * 2].range_max_qp
+					((dsc_params->ext_pps_cfg.range_max_qp[i * 2]
 						& 0x1f) << 5) |
-					(dsc_params->rc_range_parameters[i * 2].range_min_qp
+					(dsc_params->ext_pps_cfg.range_min_qp[i * 2]
 						& 0x1f);
 
 				mtk_ddp_write_relaxed(comp, reg_val,
 					i * 4 +  DISP_REG_DSC_PPS12 + DISP_REG_DSC1_OFFSET, handle);
 			}
 
-			reg_val = ((dsc_params->rc_range_parameters[14].range_bpg_offset
+			reg_val = ((dsc_params->ext_pps_cfg.range_bpg_ofs[14]
 				& 0x3f) << 10) |
-				((dsc_params->rc_range_parameters[14].range_max_qp & 0x1f) << 5) |
-				(dsc_params->rc_range_parameters[14].range_min_qp & 0x1f);
+				((dsc_params->ext_pps_cfg.range_max_qp[14] & 0x1f) << 5) |
+				(dsc_params->ext_pps_cfg.range_min_qp[14] & 0x1f);
 			mtk_ddp_write_relaxed(comp,	reg_val,
 						DISP_REG_DSC_PPS19 + DISP_REG_DSC1_OFFSET, handle);
 		} else {
@@ -816,57 +829,70 @@ static void mtk_dsc_config(struct mtk_ddp_comp *comp,
 			(dsc_params->rc_tgt_offset_lo << 28);
 		mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS7, handle);
 
-		if (dsc_params->rc_buf_thresh[0]) {
-			reg_val = (dsc_params->rc_buf_thresh[3] << 24) |
-				(dsc_params->rc_buf_thresh[2] << 16) |
-				(dsc_params->rc_buf_thresh[1] << 8) |
-				dsc_params->rc_buf_thresh[0];
+		/*
+		 * 6.12 replaced the flat rc_buf_thresh[]/rc_range_parameters[]
+		 * arrays with struct mtk_panel_dsc_ext_pps_cfg (pointer plus
+		 * count).  Program PPS8..PPS19 only when the panel supplies the
+		 * tables, which is the same condition as 4.19's
+		 * "rc_buf_thresh[0] != 0".
+		 */
+		if (dsc_params->ext_pps_cfg.enable &&
+		    dsc_params->ext_pps_cfg.rc_buf_thresh &&
+		    dsc_params->ext_pps_cfg.rc_buf_thresh_count >= 14 &&
+		    dsc_params->ext_pps_cfg.range_min_qp_count >= 15 &&
+		    dsc_params->ext_pps_cfg.range_max_qp_count >= 15 &&
+		    dsc_params->ext_pps_cfg.range_bpg_ofs_count >= 15) {
+			const unsigned int *rb =
+				dsc_params->ext_pps_cfg.rc_buf_thresh;
+			reg_val = (rb[3] << 24) |
+				(rb[2] << 16) |
+				(rb[1] << 8) |
+				rb[0];
 
 			mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS8, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[7] << 24) |
-				(dsc_params->rc_buf_thresh[6] << 16) |
-				(dsc_params->rc_buf_thresh[5] << 8) |
-				dsc_params->rc_buf_thresh[4];
+			reg_val = (rb[7] << 24) |
+				(rb[6] << 16) |
+				(rb[5] << 8) |
+				rb[4];
 
 			mtk_ddp_write_relaxed(comp, reg_val,
 						DISP_REG_DSC_PPS9, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[11] << 24) |
-				(dsc_params->rc_buf_thresh[10] << 16) |
-				(dsc_params->rc_buf_thresh[9] << 8) |
-				dsc_params->rc_buf_thresh[8];
+			reg_val = (rb[11] << 24) |
+				(rb[10] << 16) |
+				(rb[9] << 8) |
+				rb[8];
 
 			mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS10, handle);
 
-			reg_val = (dsc_params->rc_buf_thresh[13] << 8)
-				| dsc_params->rc_buf_thresh[12];
+			reg_val = (rb[13] << 8)
+				| rb[12];
 
 			mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS11, handle);
 
 			//pps12~pps19
 			for (i = 0; i < 7; i++) {
-				reg_val = ((dsc_params->rc_range_parameters[i * 2 + 1]
-					.range_bpg_offset & 0x3f) << 26) |
-					((dsc_params->rc_range_parameters[i * 2 + 1].range_max_qp
+				reg_val = ((dsc_params->ext_pps_cfg.range_bpg_ofs[i * 2 + 1] & 0x3f) << 26) |
+					((dsc_params->ext_pps_cfg.range_max_qp[i * 2 + 1]
 					& 0x1f) << 21) |
-					((dsc_params->rc_range_parameters[i * 2 + 1].range_min_qp
+					((dsc_params->ext_pps_cfg.range_min_qp[i * 2 + 1]
 					& 0x1f) << 16) |
-					((dsc_params->rc_range_parameters[i * 2].range_bpg_offset
+					((dsc_params->ext_pps_cfg.range_bpg_ofs[i * 2]
 					& 0x3f) << 10) |
-					((dsc_params->rc_range_parameters[i * 2].range_max_qp
+					((dsc_params->ext_pps_cfg.range_max_qp[i * 2]
 					& 0x1f) << 5) |
-					(dsc_params->rc_range_parameters[i * 2].range_min_qp
+					(dsc_params->ext_pps_cfg.range_min_qp[i * 2]
 					& 0x1f);
 
 				mtk_ddp_write_relaxed(comp, reg_val,
 					i * 4 + DISP_REG_DSC_PPS12, handle);
 			}
 
-			reg_val = ((dsc_params->rc_range_parameters[14].range_bpg_offset
+			reg_val = ((dsc_params->ext_pps_cfg.range_bpg_ofs[14]
 				& 0x3f) << 10) |
-				((dsc_params->rc_range_parameters[14].range_max_qp & 0x1f) << 5) |
-				(dsc_params->rc_range_parameters[14].range_min_qp & 0x1f);
+				((dsc_params->ext_pps_cfg.range_max_qp[14] & 0x1f) << 5) |
+				(dsc_params->ext_pps_cfg.range_min_qp[14] & 0x1f);
 			mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS19, handle);
 		} else if (dsc_params->bit_per_channel == 10) {
 			//10bpc_to_8bpp_20_slice_h

@@ -1279,7 +1279,14 @@ int mtk_drm_crtc_fps_switch_mode_wait(void)
 	if (!panel_ext)
 		return -EINVAL;
 
-	wait_count = panel_ext->fps_switch_en_time;
+	/* 4.19 panels told the core how many TE periods the LCM needs to
+	 * finish a frame-rate switch (fps_switch_en_time).  The 6.12 panel
+	 * ABI (mediatek_v2/mtk_panel_ext.h) has no such member -- dynamic
+	 * FPS is expressed through struct dynamic_fps_params and
+	 * dfps_cmd_table -- so the count cannot be derived and the loop
+	 * below runs zero times.
+	 */
+	wait_count = 0;
 
 	DDPINFO("LCM fps switch mode wait %u-TE\n", wait_count);
 
