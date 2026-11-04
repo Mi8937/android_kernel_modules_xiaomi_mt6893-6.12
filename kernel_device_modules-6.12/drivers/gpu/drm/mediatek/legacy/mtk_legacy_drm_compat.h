@@ -57,6 +57,10 @@ static inline int mtk_legacy_format_plane_cpp(u32 format, int plane)
 
 #include "mtk_dprec_shim.h"
 
+/* 4.19 kernel header; mediatek_v2/mi_disp keeps the same definitions but
+ * the legacy display core includes it directly. */
+#include "mi_disp_notifier.h"
+
 #include <linux/delay.h>
 #include <linux/sched/clock.h>
 #include <linux/time.h>

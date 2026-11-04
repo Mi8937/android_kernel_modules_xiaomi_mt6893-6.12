@@ -7,6 +7,7 @@
 #define MTK_DRM_DRV_H
 
 #include <drm/drm_fb_helper.h>
+#include "mmdvfs_pmqos.h"
 #include <drm/mediatek_drm.h>
 #include <linux/types.h>
 #include <linux/io.h>

@@ -73,4 +73,39 @@ static inline void mmdvfs_mm_clock_switch(bool enable)
 {
 }
 
+
+/*
+ * MTK PM QoS API, from the 4.19 <linux/soc/mediatek/mtk-pm-qos.h>.
+ *
+ * This kernel has neither the MTK PM QoS provider nor the display frequency
+ * class it registers (PM_QOS_DISP_FREQ), and the generic pm_qos classes are a
+ * different interface, so the requests are accepted and dropped.  The values
+ * are only bandwidth/frequency hints; nothing reads them back.
+ */
+struct mtk_pm_qos_request {
+	s32 dummy;
+};
+
+static inline int mtk_pm_qos_add_request(struct mtk_pm_qos_request *req,
+					 int qos_id, s32 value)
+{
+	return 0;
+}
+
+static inline int mtk_pm_qos_update_request(struct mtk_pm_qos_request *req,
+					    s32 value)
+{
+	return 0;
+}
+
+static inline int mtk_pm_qos_remove_request(struct mtk_pm_qos_request *req)
+{
+	return 0;
+}
+
+static inline s32 mtk_pm_qos_request(int qos_id)
+{
+	return 0;
+}
+
 #endif /* __MMDVFS_PMQOS_SHIM_H */

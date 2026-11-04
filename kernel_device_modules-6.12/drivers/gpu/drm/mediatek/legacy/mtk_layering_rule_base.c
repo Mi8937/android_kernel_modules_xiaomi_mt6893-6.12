@@ -2895,7 +2895,6 @@ static int load_hrt_test_data(struct drm_mtk_layering_info *disp_info,
 	char line_buf[512];
 	char *tok;
 	struct file *filp;
-	mm_segment_t oldfs;
 	int ret, pos, i;
 	long int disp_id, test_case;
 	bool is_end = false, is_test_pass = false;
@@ -2903,8 +2902,6 @@ static int load_hrt_test_data(struct drm_mtk_layering_info *disp_info,
 
 	pos = 0;
 	test_case = -1;
-	oldfs = get_fs();
-	set_fs(KERNEL_DS);
 	filp = filp_open(filename, O_RDONLY, 0777);
 	if (IS_ERR(filp)) {
 		DDPINFO("File open error:%s\n", filename);
@@ -2913,14 +2910,15 @@ static int load_hrt_test_data(struct drm_mtk_layering_info *disp_info,
 
 	if (!filp->f_op) {
 		DDPINFO("File Operation Method Error!!\n");
+		filp_close(filp, NULL);
 		return -1;
 	}
 
 	while (1) {
-		ret = filp->f_op->llseek(filp, filp->f_pos, pos);
+		ret = vfs_llseek(filp, pos, SEEK_SET);
 		memset(line_buf, 0x0, sizeof(line_buf));
-		ret = filp->f_op->read(filp, line_buf, sizeof(line_buf),
-				       &filp->f_pos);
+		ret = kernel_read(filp, line_buf, sizeof(line_buf),
+				    &filp->f_pos);
 		tok = strchr(line_buf, '\n');
 		if (tok != NULL)
 			*tok = '\0';
@@ -3127,8 +3125,7 @@ static int load_hrt_test_data(struct drm_mtk_layering_info *disp_info,
 
 end:
 	filp_close(filp, NULL);
-	set_fs(oldfs);
-	DDPINFO("end set_fs\n");
+	DDPINFO("end hrt data read\n");
 	return 0;
 }
 

@@ -50,10 +50,8 @@ struct mtk_ddp_comp;
 
 
 
-/* Panel notifier object referenced by the 4.19 panel parameter header. */
-struct mi_disp_notifier {
-	int dummy;
-};
+/* Panel notifier object; struct mi_disp_notifier comes from
+ * include/mi_disp_notifier.h. */
 struct mi_disp_notifier g_notify_data;
 
 
