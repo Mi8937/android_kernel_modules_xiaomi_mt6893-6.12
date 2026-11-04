@@ -128,7 +128,6 @@ static inline int get_virtual_port(int id) { return 0; }
 
 static inline int mmdvfs_qos_get_freq_steps(int id, ...) { return 0; }
 
-static inline void mtk_dprec_mmp_dump_cwb_buffer(void *a, ...) { }
 #define disp_dbg_init(...) 0
 #define disp_dbg_deinit(...) do { } while (0)
 
