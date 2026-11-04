@@ -353,19 +353,40 @@ int mtk_dprec_logger_get_buf(enum DPREC_LOGGER_PR_TYPE type, char *stringbuf,
 }
 
 extern int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level);
-int mtkfb_set_backlight_level(unsigned int level)
+/*
+ * Exported for leds-mtk-disp (drivers/leds/leds-mtk.h declares the same three
+ * parameters).  panel_ext_param and cfg_flag are the ELVSS / dimming flags of
+ * the mediatek_v2 backlight API; the legacy path has no consumer for them --
+ * mtk_drm_setbacklight() only takes the level -- so they are ignored here and
+ * the caller still gets an accurate return value.
+ */
+int mtkfb_set_backlight_level(unsigned int level, unsigned int panel_ext_param,
+			      unsigned int cfg_flag)
 {
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
 	struct mtk_ddp_comp *comp;
 
-	/* this debug cmd only for crtc0 */
-	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
-				typeof(*crtc), head);
-	if (!crtc) {
-		DDPPR_ERR("find crtc fail\n");
-		return 0;
+	(void)panel_ext_param;
+	(void)cfg_flag;
+
+	/*
+	 * leds-mtk-disp applies its default brightness while it registers, from
+	 * led_disp_set() in the LED driver's probe, which runs seconds before
+	 * the display driver probes.  drm_dev is still NULL there, and the 4.19
+	 * body dereferenced it: NULL + offsetof(mode_config.crtc_list) = 0x360,
+	 * which is the oops seen at 2.88 s.  Nothing can be programmed yet; the
+	 * panel's own backlight path takes over on the first commit.
+	 */
+	if (!drm_dev || list_empty(&drm_dev->mode_config.crtc_list)) {
+		DDPINFO("%s: display not ready, drop backlight %u\n",
+			__func__, level);
+		return -ENODEV;
 	}
+
+	/* this debug cmd only for crtc0 */
+	crtc = list_first_entry(&drm_dev->mode_config.crtc_list,
+				typeof(*crtc), head);
 
 	mtk_crtc = to_mtk_crtc(crtc);
 	if (!mtk_crtc) {
@@ -393,13 +414,16 @@ int mtkfb_set_aod_backlight_level(unsigned int level)
 {
 	struct drm_crtc *crtc;
 
-	/* this debug cmd only for crtc0 */
-	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
-				typeof(*crtc), head);
-	if (!crtc) {
-		pr_info("find crtc fail\n");
-		return 0;
+	/* same ordering hazard as mtkfb_set_backlight_level() */
+	if (!drm_dev || list_empty(&drm_dev->mode_config.crtc_list)) {
+		pr_info("%s: display not ready, drop aod backlight %u\n",
+			__func__, level);
+		return -ENODEV;
 	}
+
+	/* this debug cmd only for crtc0 */
+	crtc = list_first_entry(&drm_dev->mode_config.crtc_list,
+				typeof(*crtc), head);
 	mtk_drm_aod_setbacklight(crtc, level);
 
 	return 0;
@@ -2326,7 +2350,7 @@ static void process_dbg_opt(const char *opt)
 			return;
 		}
 
-		mtkfb_set_backlight_level(level);
+		mtkfb_set_backlight_level(level, 0, 0);
 	} else if (!strncmp(opt, "aod_bl:", 7)) {
 		unsigned int level;
 		int ret;
