@@ -65,11 +65,7 @@ struct mi_disp_notifier g_notify_data;
 
 
 
-void mtk_drm_refresh_tag_start(void) { }
-void mtk_drm_refresh_tag_end(void) { }
 
-int MMPathTraceDRM(void *a, ...);
-int MMPathTraceDRM(void *a, ...) { return 0; }
 
 /* More helpers expected from neighbouring MTK modules. */
 int mipi_volt(void *a, ...);
