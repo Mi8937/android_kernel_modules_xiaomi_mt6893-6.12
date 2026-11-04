@@ -24,6 +24,15 @@ static DEFINE_MUTEX(panel_ext_lock);
 static LIST_HEAD(panel_ext_list);
 static struct _panel_rst_ctx panel_rst_ctx;
 
+/*
+ * Reported to leds-mtk-disp and to the mi_disp side: the panel may declare the
+ * LCM driver generation it is built for through ext_funcs->get_lcm_version,
+ * otherwise it is the legacy one.  mediatek_v2's mtk_panel_ext.c had the same
+ * variable and getter; this module is the provider for the legacy stack.
+ */
+static enum mtk_lcm_version g_lcm_version;
+
+
 void mtk_panel_init(struct mtk_panel_ctx *ctx)
 {
 	INIT_LIST_HEAD(&ctx->list);
@@ -91,6 +100,7 @@ int mtk_panel_detach(struct mtk_panel_ctx *ctx)
 
 	return 0;
 }
+EXPORT_SYMBOL(mtk_panel_detach);
 
 int mtk_panel_ext_create(struct device *dev,
 			 struct mtk_panel_params *ext_params,
@@ -116,8 +126,12 @@ int mtk_panel_ext_create(struct device *dev,
 	mtk_panel_add(ext_ctx);
 	mtk_panel_attach(ext_ctx, panel);
 
+	if (IS_ERR_OR_NULL(ext_funcs->get_lcm_version))
+		g_lcm_version = MTK_LEGACY_LCM_DRV;
+
 	return 0;
 }
+EXPORT_SYMBOL(mtk_panel_ext_create);
 
 struct mtk_panel_ext *find_panel_ext(struct drm_panel *panel)
 {
@@ -136,3 +150,10 @@ struct mtk_panel_ext *find_panel_ext(struct drm_panel *panel)
 	mutex_unlock(&panel_ext_lock);
 	return NULL;
 }
+EXPORT_SYMBOL(find_panel_ext);
+
+enum mtk_lcm_version mtk_drm_get_lcm_version(void)
+{
+	return g_lcm_version;
+}
+EXPORT_SYMBOL(mtk_drm_get_lcm_version);

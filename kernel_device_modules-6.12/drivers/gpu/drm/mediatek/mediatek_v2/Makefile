@@ -276,9 +276,19 @@ obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 # xaga: independent ko (alps BUILD.bazel) - mtk_panel_ext exports
 # find_panel_ctx/mtk_panel_ext_create, mtk_sync exports mtk_sync_fence_create,
 # mtk_disp_notify exports mtk_disp_notifier_* (for panel-l16/nvt36672c)
-obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_panel_ext.o
-obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_sync.o
-obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_disp_notify.o
+#
+# ares runs the legacy display stack (CONFIG_DRM_MEDIATEK_LEGACY_VENDOR), and
+# that module exports the same API from its own copies of mtk_panel_ext.c and
+# mtk_sync.c.  Two modules exporting find_panel_ext/mtk_panel_ext_create is not
+# a link error: whichever loads first wins for every later module, and each
+# module keeps its own static panel_ext_list.  mtk_panel_ext.ko loads at
+# position 60 of modules.load and mediatek-drm-legacy at 199, so the K10 panel
+# registered itself in mediatek_v2's list while the legacy DSI looked in its
+# own -- dsi->ext stayed NULL and the first commit oopsed in
+# mtk_dsi_ps_control_vact().  Build these three only for the v2 stack.
+obj-$(CONFIG_DRM_MEDIATEK_V2) += mtk_panel_ext.o
+obj-$(CONFIG_DRM_MEDIATEK_V2) += mtk_sync.o
+obj-$(CONFIG_DRM_MEDIATEK_V2) += mtk_disp_notify.o
 
 #ifneq ($(CONFIG_MTK_TINYSYS_SCP_CM4_SUPPORT), y)
 #obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_aod_scp.o

@@ -291,16 +291,19 @@ struct sync_timeline *mtk_sync_timeline_create(const char *name)
 {
 	return sync_timeline_create(name);
 }
+EXPORT_SYMBOL_GPL(mtk_sync_timeline_create);
 
 void mtk_sync_timeline_destroy(struct sync_timeline *obj)
 {
 	mtk_sync_timeline_put(obj);
 }
+EXPORT_SYMBOL_GPL(mtk_sync_timeline_destroy);
 
 void mtk_sync_timeline_inc(struct sync_timeline *obj, u32 value, ktime_t time)
 {
 	mtk_sync_timeline_signal(obj, value, time);
 }
+EXPORT_SYMBOL_GPL(mtk_sync_timeline_inc);
 
 int mtk_sync_fence_create(struct sync_timeline *obj, struct fence_data *data)
 {
@@ -335,3 +338,4 @@ err:
 	put_unused_fd(fd);
 	return err;
 }
+EXPORT_SYMBOL_GPL(mtk_sync_fence_create);
