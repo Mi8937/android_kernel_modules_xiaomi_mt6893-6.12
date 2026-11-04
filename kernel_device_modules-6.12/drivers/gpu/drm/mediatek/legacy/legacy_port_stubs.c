@@ -37,7 +37,6 @@ int mi_disp_log_init(void)
 ARES_STUB_RET0(disp_dts_gpio_init)
 ARES_STUB_VOID(PanelMaster_Init)
 ARES_STUB_VOID(PanelMaster_Deinit)
-ARES_STUB_VOID(mtk_drm_idlemgr_kick)
 ARES_STUB_VOID(mtk_disp_esd_check_switch)
 
 /*
@@ -98,7 +97,6 @@ struct drm_crtc *mtkfb_get_drmcrtc(void)
 }
 
 long mtk_addon_disconnect_after(void) { return 0; }
-long mtk_drm_get_idle_check_interval(void *crtc) { return 1000000; }
 
 /*
  * Symbols the 4.19 core expected from neighbouring MTK display modules.  They
@@ -107,7 +105,6 @@ long mtk_drm_get_idle_check_interval(void *crtc) { return 1000000; }
  */
 
 
-int mtk_drm_is_idle(void) { return 0; }
 
 void mtk_drm_refresh_tag_start(void) { }
 void mtk_drm_refresh_tag_end(void) { }
@@ -144,10 +141,7 @@ int mi_disp_feature_event_notify(void *a, ...) { return 0; }
 int mi_dsi_display_set_brightness(void *a, ...) { return 0; }
 int mi_dsi_display_wakeup_pending_doze_work(void *a, ...) { return 0; }
 int mtk_disp_chk_recover_init(void *a, ...) { return 0; }
-int mtk_drm_idlemgr_init(void *a, ...) { return 0; }
 char mtk_drm_print_trace[8192];
-int mtk_drm_set_idle_check_interval(void *a, ...) { return 0; }
-int mtk_drm_set_idlemgr(void *a, ...) { return 0; }
 
 /* auto stubs round 2 */
 int mtk_addon_connect_after(void *a, ...) { return 0; }

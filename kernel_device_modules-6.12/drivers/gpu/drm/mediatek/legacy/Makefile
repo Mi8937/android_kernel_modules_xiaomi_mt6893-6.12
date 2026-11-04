@@ -34,6 +34,7 @@ mediatek-drm-legacy-y := \
 	mtk_dump.o \
 	mtk_drm_assert.o \
 	mtk_drm_fbconsole.o \
+	mtk_drm_lowpower.o \
 	mtk_disp_pmqos.o mtk_layering_rule.o mtk_layering_rule_base.o mtk_mmqos_compat.o mtk_writeback.o \
 	mtk_rect.o \
 	mtk_drm_session.o \
