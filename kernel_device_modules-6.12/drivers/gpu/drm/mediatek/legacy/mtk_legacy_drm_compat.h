@@ -132,18 +132,10 @@ static inline int get_virtual_port(int id) { return 0; }
 
 static inline int mmdvfs_qos_get_freq_steps(int id, ...) { return 0; }
 
-#define disp_dbg_init(...) 0
-#define disp_dbg_deinit(...) do { } while (0)
 
 
 
 /* LFR debug knobs: not present in 6.12, return neutral values. */
-static inline int mtk_dbg_get_lfr_dbg_value(void) { return 0; }
-static inline int mtk_dbg_get_lfr_mode_value(void) { return 0; }
-static inline int mtk_dbg_get_lfr_type_value(void) { return 0; }
-static inline int mtk_dbg_get_lfr_enable_value(void) { return 0; }
-static inline int mtk_dbg_get_lfr_vse_dis_value(void) { return 0; }
-static inline int mtk_dbg_get_lfr_skip_num_value(void) { return 0; }
 
 /* arm64 virtual counter read (arch_counter_get_cntvct() is not exported). */
 static inline u64 mtk_legacy_cntvct(void)
@@ -156,7 +148,6 @@ static inline u64 mtk_legacy_cntvct(void)
 #define arch_counter_get_cntvct() mtk_legacy_cntvct()
 
 
-#define disp_dbg_probe(...) 0
 static inline int dsi_panel_fps_count(void *p, ...) { return 0; }
 static inline int dsi_panel_set_disp_param(void *p, ...) { return 0; }
 

@@ -52,7 +52,6 @@ int mtk_drm_ioctl_pq_get_persist_property(struct drm_device *dev, void *data,
 
 extern int mtk_disp_hrt_bw_dbg(void);
 
-#ifdef _DRM_P_H_
 struct disp_rect {
 	u32 x;
 	u32 y;
@@ -75,7 +74,6 @@ unsigned int mtk_dbg_get_lfr_update_value(void);
 unsigned int mtk_dbg_get_lfr_vse_dis_value(void);
 unsigned int mtk_dbg_get_lfr_skip_num_value(void);
 unsigned int mtk_dbg_get_lfr_dbg_value(void);
-#endif
 int mtk_disp_ioctl_debug_log_switch(struct drm_device *dev, void *data,
 	struct drm_file *file_priv);
 
