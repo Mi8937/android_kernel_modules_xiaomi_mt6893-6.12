@@ -43,6 +43,7 @@ mediatek-drm-legacy-y := \
 	mtk_drm_trace.o \
 	mtk_disp_pmqos.o mtk_layering_rule.o mtk_layering_rule_base.o mtk_mmqos_compat.o mtk_writeback.o \
 	mtk_rect.o \
+	mtk_panel_ext.o \
 	mtk_drm_session.o \
 	mtk_sync.o \
 	mtk_fence.o \
