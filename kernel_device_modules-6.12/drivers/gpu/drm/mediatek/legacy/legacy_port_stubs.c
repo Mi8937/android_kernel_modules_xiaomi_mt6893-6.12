@@ -15,10 +15,6 @@
 #include <drm/drm_device.h>
 
 
-void PanelMaster_probe(void)
-{
-}
-
 int mi_disp_feature_init(void)
 {
 	return 0;
@@ -33,8 +29,6 @@ int mi_disp_log_init(void)
 #define ARES_STUB_RET0(name)	int name(void) { return 0; }
 #define ARES_STUB_VOID(name)	void name(void) { }
 
-ARES_STUB_VOID(PanelMaster_Init)
-ARES_STUB_VOID(PanelMaster_Deinit)
 
 /*
  * Placeholder platform_driver objects for display components that this port
