@@ -16,27 +16,6 @@
 
 int hwc_pid;
 
-int mtk_fence_init(void)
-{
-	return 0;
-}
-
-int mtk_release_present_fence(unsigned int session_id, unsigned int fence_idx,
-			      ktime_t time)
-{
-	return 0;
-}
-
-int mtk_release_sf_present_fence(unsigned int session_id,
-				 unsigned int fence_idx, ktime_t time)
-{
-	return 0;
-}
-
-void mtk_release_layer_fence(unsigned int session_id, unsigned int layer_id)
-{
-}
-
 void PanelMaster_probe(void)
 {
 }
@@ -131,7 +110,6 @@ struct drm_crtc *mtkfb_get_drmcrtc(void)
 
 long mtk_addon_disconnect_after(void) { return 0; }
 long mtk_drm_get_idle_check_interval(void *crtc) { return 1000000; }
-long mtk_fence_get_output_timeline_id(void) { return 0; }
 
 /*
  * Symbols the 4.19 core expected from neighbouring MTK display modules.  They
@@ -186,11 +164,6 @@ int mtk_drm_set_idle_check_interval(void *a, ...) { return 0; }
 int mtk_drm_set_idlemgr(void *a, ...) { return 0; }
 int mtk_dump_comp_str(void *a, ...) { return 0; }
 int mtk_dump_comp_str_id(void *a, ...) { return 0; }
-int mtk_fence_get_layer_info(void *a, ...) { return 0; }
-int mtk_fence_get_present_timeline_id(void *a, ...) { return 0; }
-int mtk_fence_get_sf_present_timeline_id(void *a, ...) { return 0; }
-int mtk_fence_prepare_buf(void *a, ...) { return 0; }
-int mtk_fence_session_mode_spy(void *a, ...) { return 0; }
 int mtk_serial_dump_reg(void *a, ...) { return 0; }
 
 /* auto stubs round 2 */
@@ -199,8 +172,6 @@ int mtk_addon_connect_after(void *a, ...) { return 0; }
 int mtk_addon_connect_between(void *a, ...) { return 0; }
 int mtk_addon_disconnect_between(void *a, ...) { return 0; }
 int mtk_drm_dal_enable(void *a, ...) { return 0; }
-int mtk_fence_get_interface_timeline_id(void *a, ...) { return 0; }
-int mtk_release_fence(void *a, ...) { return 0; }
 
 /* auto stubs round 1 */
 
