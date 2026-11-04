@@ -34,10 +34,8 @@ int mi_disp_log_init(void)
 #define ARES_STUB_RET0(name)	int name(void) { return 0; }
 #define ARES_STUB_VOID(name)	void name(void) { }
 
-ARES_STUB_RET0(disp_dts_gpio_init)
 ARES_STUB_VOID(PanelMaster_Init)
 ARES_STUB_VOID(PanelMaster_Deinit)
-ARES_STUB_VOID(mtk_disp_esd_check_switch)
 
 /*
  * Placeholder platform_driver objects for display components that this port
@@ -140,7 +138,6 @@ int mi_disp_esd_chk_init(void *a, ...) { return 0; }
 int mi_disp_feature_event_notify(void *a, ...) { return 0; }
 int mi_dsi_display_set_brightness(void *a, ...) { return 0; }
 int mi_dsi_display_wakeup_pending_doze_work(void *a, ...) { return 0; }
-int mtk_disp_chk_recover_init(void *a, ...) { return 0; }
 char mtk_drm_print_trace[8192];
 
 /* auto stubs round 2 */
