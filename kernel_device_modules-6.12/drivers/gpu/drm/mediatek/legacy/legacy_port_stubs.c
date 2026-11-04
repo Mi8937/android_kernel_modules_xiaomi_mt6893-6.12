@@ -37,11 +37,6 @@ void mtk_release_layer_fence(unsigned int session_id, unsigned int layer_id)
 {
 }
 
-int mtk_session_set_mode(struct drm_device *dev, unsigned int session_mode)
-{
-	return 0;
-}
-
 void PanelMaster_probe(void)
 {
 }
@@ -75,11 +70,6 @@ ARES_STUB_RET0(mtk_drm_assert_layer_init)
  */
 
 
-int mtk_drm_session_create_ioctl(void *dev, void *data, unsigned int cmd)
-{
-	return 0;
-}
-
 
 
 
@@ -89,11 +79,6 @@ int mtk_drm_session_create_ioctl(void *dev, void *data, unsigned int cmd)
  * They are exercised only by HWC ioctl paths, which recovery does not use.
  */
 struct mtk_ddp_comp;
-
-int mtk_drm_session_destroy_ioctl(void *a, void *b, unsigned int c)
-{
-	return 0;
-}
 
 
 int mtk_drm_ioctl_pq_get_persist_property(void *a, void *b)
@@ -215,7 +200,6 @@ int mtk_addon_connect_between(void *a, ...) { return 0; }
 int mtk_addon_disconnect_between(void *a, ...) { return 0; }
 int mtk_drm_dal_enable(void *a, ...) { return 0; }
 int mtk_fence_get_interface_timeline_id(void *a, ...) { return 0; }
-int mtk_get_session_id(void *a, ...) { return 0; }
 int mtk_release_fence(void *a, ...) { return 0; }
 
 /* auto stubs round 1 */

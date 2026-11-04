@@ -32,6 +32,7 @@ mediatek-drm-legacy-y := \
 	mtk_disp_wdma.o \
 	mtk_disp_pmqos.o mtk_layering_rule.o mtk_layering_rule_base.o mtk_mmqos_compat.o mtk_writeback.o \
 	mtk_rect.o \
+	mtk_drm_session.o \
 	mtk_drm_arr.o \
 	mtk_drm_helper.o \
 	legacy_port_stubs.o \
