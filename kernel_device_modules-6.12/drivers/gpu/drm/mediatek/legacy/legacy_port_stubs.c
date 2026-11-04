@@ -39,7 +39,6 @@ ARES_STUB_VOID(PanelMaster_Init)
 ARES_STUB_VOID(PanelMaster_Deinit)
 ARES_STUB_VOID(mtk_drm_idlemgr_kick)
 ARES_STUB_VOID(mtk_disp_esd_check_switch)
-ARES_STUB_RET0(mtk_drm_assert_layer_init)
 
 /*
  * Placeholder platform_driver objects for display components that this port
@@ -66,16 +65,6 @@ int mtk_drm_ioctl_pq_get_persist_property(void *a, void *b)
 }
 
 int mtk_disp_ioctl_debug_log_switch(void *a, void *b)
-{
-	return 0;
-}
-
-int mtk_dump_reg(struct mtk_ddp_comp *comp)
-{
-	return 0;
-}
-
-int mtk_dump_analysis(struct mtk_ddp_comp *comp)
 {
 	return 0;
 }
@@ -130,8 +119,6 @@ int MMPathTraceDRM(void *a, ...) { return 0; }
 int mipi_volt(void *a, ...);
 int mipi_volt(void *a, ...) { return 0; }
 
-int mtk_cust_dump_reg(void *a, ...);
-int mtk_cust_dump_reg(void *a, ...) { return 0; }
 
 
 
@@ -157,21 +144,15 @@ int mi_disp_feature_event_notify(void *a, ...) { return 0; }
 int mi_dsi_display_set_brightness(void *a, ...) { return 0; }
 int mi_dsi_display_wakeup_pending_doze_work(void *a, ...) { return 0; }
 int mtk_disp_chk_recover_init(void *a, ...) { return 0; }
-int mtk_drm_assert_fb_init(void *a, ...) { return 0; }
 int mtk_drm_idlemgr_init(void *a, ...) { return 0; }
 char mtk_drm_print_trace[8192];
 int mtk_drm_set_idle_check_interval(void *a, ...) { return 0; }
 int mtk_drm_set_idlemgr(void *a, ...) { return 0; }
-int mtk_dump_comp_str(void *a, ...) { return 0; }
-int mtk_dump_comp_str_id(void *a, ...) { return 0; }
-int mtk_serial_dump_reg(void *a, ...) { return 0; }
 
 /* auto stubs round 2 */
-int drm_set_dal(void *a, ...) { return 0; }
 int mtk_addon_connect_after(void *a, ...) { return 0; }
 int mtk_addon_connect_between(void *a, ...) { return 0; }
 int mtk_addon_disconnect_between(void *a, ...) { return 0; }
-int mtk_drm_dal_enable(void *a, ...) { return 0; }
 
 /* auto stubs round 1 */
 
