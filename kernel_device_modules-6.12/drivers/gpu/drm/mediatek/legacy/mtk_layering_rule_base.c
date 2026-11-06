@@ -2007,6 +2007,16 @@ static int check_disp_info(struct drm_mtk_layering_info *disp_info)
 			layer_num = 0;
 		}
 
+		if (layer_num == 0) {
+			/*
+			 * ares: an empty display.  HWC leaves gles_head = -1
+			 * and gles_tail = 0 in that case, which the range
+			 * check below rejects; with no layers there is no
+			 * GLES range to validate, so skip the pipe entirely.
+			 */
+			continue;
+		}
+
 		if (layer_num > 0 && disp_info->input_config[disp_idx] == NULL) {
 			DDPPR_ERR("[HRT] input config is empty, disp:%d, l_num:%d\n", disp_idx,
 				  layer_num);
