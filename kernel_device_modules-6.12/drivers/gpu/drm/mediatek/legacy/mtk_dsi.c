@@ -93,6 +93,7 @@ MODULE_PARM_DESC(ares_dsi_watch, "Dump DSI registers every 500ms after enable");
 static struct delayed_work ares_dsi_watch_work;
 static struct mtk_dsi *ares_dsi_watch_dsi;
 static int ares_dsi_watch_left;
+static bool ares_dsi_watch_inited;
 
 static void ares_dsi_watch_fn(struct work_struct *work)
 {
@@ -151,8 +152,8 @@ static void ares_dsi_watch_fn(struct work_struct *work)
 
 static int ares_dsi_dump_set(const char *val, const struct kernel_param *kp)
 {
-	if (ares_dsi_watch_dsi)
-		schedule_delayed_work(&ares_dsi_watch_work, 0);
+	if (ares_dsi_watch_inited && ares_dsi_watch_dsi)
+		mod_delayed_work(system_wq, &ares_dsi_watch_work, 0);
 	return 0;
 }
 
@@ -167,8 +168,20 @@ static void ares_dsi_watch_start(struct mtk_dsi *dsi)
 		return;
 	ares_dsi_watch_dsi = dsi;
 	ares_dsi_watch_left = 20;
-	INIT_DELAYED_WORK(&ares_dsi_watch_work, ares_dsi_watch_fn);
-	schedule_delayed_work(&ares_dsi_watch_work, msecs_to_jiffies(500));
+	/*
+	 * INIT_DELAYED_WORK() must never run on a work that is still queued.
+	 * It only resets entry.pprev and re-stamps timer->flags with the
+	 * current CPU, leaving the timer linked in its old timer-wheel
+	 * bucket; add_timer() then links the same timer into a second one.
+	 * __run_timer_base() walks both, detaches the timer twice and writes
+	 * through a NULL entry.pprev.  Init once, rearm with mod_delayed_work().
+	 */
+	if (!ares_dsi_watch_inited) {
+		INIT_DELAYED_WORK(&ares_dsi_watch_work, ares_dsi_watch_fn);
+		ares_dsi_watch_inited = true;
+	}
+	mod_delayed_work(system_wq, &ares_dsi_watch_work,
+			 msecs_to_jiffies(500));
 }
 
 /* ********** bridge ic ***************** */
