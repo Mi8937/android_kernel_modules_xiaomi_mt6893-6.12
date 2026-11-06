@@ -12,7 +12,7 @@
  * loop) sits behind the waiting packet, so the trigger loop never runs and EOF
  * never arrives.  Skip frame-done waits until this CRTC has been enabled once.
  */
-static bool ares_skip_eof_wait;   /* GCE hold fixed; restore 4.19 waits */
+static bool ares_skip_eof_wait = true;   /* GCE hold fixed; restore 4.19 waits */
 module_param(ares_skip_eof_wait, bool, 0644);
 MODULE_PARM_DESC(ares_skip_eof_wait, "Skip the pre-config STREAM_EOF wait");
 
@@ -23,7 +23,7 @@ MODULE_PARM_DESC(ares_skip_eof_wait, "Skip the pre-config STREAM_EOF wait");
 	 * paced a frame and the DSI interrupt stayed at 4 (black screen while
 	 * TWRP was already DRM master).  Default it back to on.
 	 */
-static bool ares_wait_first_frame;   /* ares: as in the fbdev boots that streamed */
+static bool ares_wait_first_frame = true;   /* ares: as in the fbdev boots that streamed */
 module_param(ares_wait_first_frame, bool, 0644);
 MODULE_PARM_DESC(ares_wait_first_frame, "Wait for frame EOF (4.19 behaviour; default on)");
 
@@ -86,7 +86,7 @@ MODULE_PARM_DESC(ares_force_ddp_config, "Run mtk_crtc_ddp_config() from atomic_f
 /* ares: the trigger loop blocks on EVENT_STREAM_BLOCK / EVENT_STREAM_DIRTY,
  * which the enable path is supposed to set; on this port they are never set and
  * the loop sits there forever. Let the loop start without those gates. */
-static bool ares_skip_loop_gate;   /* ares: 4.19 gates the loop */
+static bool ares_skip_loop_gate = true;   /* ares: 4.19 gates the loop */
 module_param(ares_skip_loop_gate, bool, 0644);
 MODULE_PARM_DESC(ares_skip_loop_gate, "Do not gate the trigger loop on STREAM_BLOCK/DIRTY");
 
@@ -185,6 +185,9 @@ static struct mtk_drm_property mtk_crtc_property[CRTC_PROP_MAX] = {
 #if defined (CONFIG_DRM_PANEL_K16_38_0C_0A_DSC_VDO) || defined (CONFIG_DRM_PANEL_K16_38_0E_0B_DSC_VDO)
 	{DRM_MODE_PROP_ATOMIC, "FOD_SYNC_INFO", 0, UINT_MAX, 0},
 #endif
+	/* ares: required by the vendor HWC's DRM resource init */
+	{DRM_MODE_PROP_ATOMIC, "MSYNC2_0_ENABLE", 0, UINT_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "SKIP_CONFIG", 0, UINT_MAX, 0},
 };
 
 static struct cmdq_pkt *sb_cmdq_handle;
@@ -3276,8 +3279,17 @@ void mtk_crtc_dc_prim_path_update(struct drm_crtc *crtc)
 
 	mtk_crtc_pkt_create(&cmdq_handle, crtc,
 		mtk_crtc->gce_obj.client[CLIENT_CFG]);
-	cmdq_pkt_wait_no_clear(cmdq_handle,
-			       get_path_wait_event(mtk_crtc, DDP_FIRST_PATH));
+	/*
+	 * ares: this packet waits for STREAM_EOF and only later sets
+	 * STREAM_DIRTY, while the trigger loop waits for DIRTY before it
+	 * produces a frame and sets EOF.  The DC thread is kicked at CRTC
+	 * init, before any frame exists, so the wait deadlocks both GCE
+	 * threads and the panel never gets its sleep-out.  Skip it until
+	 * the CRTC has been enabled once.
+	 */
+	if (!ares_skip_eof_wait && mtk_crtc->enabled)
+		cmdq_pkt_wait_no_clear(cmdq_handle,
+				       get_path_wait_event(mtk_crtc, DDP_FIRST_PATH));
 	mtk_crtc_wait_frame_done(mtk_crtc, cmdq_handle, DDP_SECOND_PATH, 0);
 
 	ddp_ctx = &mtk_crtc->ddp_ctx[mtk_crtc->ddp_mode];
@@ -5634,8 +5646,23 @@ void mtk_drm_crtc_disable(struct drm_crtc *crtc, bool need_wait)
 	/* 6. disconnect path */
 	mtk_crtc_disconnect_default_path(mtk_crtc);
 
-	/* 7. disable vblank */
-	drm_crtc_vblank_off(crtc);
+	/*
+	 * 7. disable vblank
+	 *
+	 * ares: do NOT call drm_crtc_vblank_off() here.  It clears
+	 * vblank->enabled but leaves vblank->refcount untouched, so a
+	 * reference held by the vendor HWC's VSyncThread across the modeset
+	 * (SurfaceFlinger restarts the composer on every failure) leaves the
+	 * vblank core in the refcount > 0 && enabled == 0 state, after which
+	 * every drm_vblank_get() returns -EINVAL.  The HWC then gives up on
+	 * hardware vsync ("use SW VSync sleep: 16.65 ms"), HRT cannot
+	 * compute the refresh timing and setupHwcLayers() dereferences a
+	 * NULL layer array.
+	 *
+	 * TE -> drm_crtc_handle_vblank() is gated by mtk_crtc->vblank_en,
+	 * which mtk_drm_crtc_disable_vblank() already clears, so reporting
+	 * still stops on disable without touching the DRM core state.
+	 */
 
 	/* 8. power off cmdq client */
 	if (crtc_id == 2) {

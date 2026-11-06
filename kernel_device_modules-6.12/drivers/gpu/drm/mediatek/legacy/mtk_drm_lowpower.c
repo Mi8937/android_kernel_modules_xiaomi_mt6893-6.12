@@ -60,7 +60,14 @@ static void mtk_drm_vdo_mode_enter_idle(struct drm_crtc *crtc)
 
 	cmdq_pkt_flush(handle);
 	cmdq_pkt_destroy(handle);
-	drm_crtc_vblank_off(crtc);
+	/*
+	 * ares: keep vblank alive while entering idle.  Turning it off here
+	 * leaves the DRM core with refcount > 0 && enabled == 0 whenever the
+	 * HWC's VSyncThread holds a reference, and every later
+	 * drm_vblank_get() then fails with -EINVAL (HWC drops to software
+	 * vsync, HRT cannot calculate).  mtk_crtc->vblank_en still gates the
+	 * TE interrupt, so reporting stops on its own.
+	 */
 }
 
 static void mtk_drm_cmd_mode_enter_idle(struct drm_crtc *crtc)
@@ -536,7 +543,9 @@ static void mtk_drm_idlemgr_disable_crtc(struct drm_crtc *crtc)
 	mtk_crtc_ddp_unprepare(mtk_crtc);
 	mtk_drm_idlemgr_disable_connector(crtc);
 
-	drm_crtc_vblank_off(crtc);
+	/* ares: see mtk_drm_cmd_mode_enter_idle() - keep the DRM core vblank
+	 * state untouched so drm_vblank_get() cannot start returning -EINVAL.
+	 */
 
 	mtk_crtc_vblank_irq(&mtk_crtc->base);
 	/* 6. power off MTCMOS */

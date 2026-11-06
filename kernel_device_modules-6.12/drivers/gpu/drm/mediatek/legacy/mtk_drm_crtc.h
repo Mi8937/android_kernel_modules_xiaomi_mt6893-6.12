@@ -366,6 +366,14 @@ enum MTK_CRTC_PROP {
 #if defined (CONFIG_DRM_PANEL_K16_38_0C_0A_DSC_VDO) || defined (CONFIG_DRM_PANEL_K16_38_0E_0B_DSC_VDO)
 	CRTC_PROP_MI_FOD_SYNC_INFO,
 #endif
+	/*
+	 * ares: the vendor HWC refuses to initialise a CRTC unless these
+	 * two exist; without them it bails out of drm resource init and
+	 * later dereferences a NULL layer array in setupHwcLayers().
+	 * mediatek_v2 carries MSYNC2_0_ENABLE in its property table.
+	 */
+	CRTC_PROP_MSYNC2_0_ENABLE,
+	CRTC_PROP_SKIP_CONFIG,
 	CRTC_PROP_MAX,
 };
 
