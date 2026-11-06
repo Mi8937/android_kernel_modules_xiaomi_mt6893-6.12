@@ -1732,17 +1732,14 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 		  (unsigned long long)state->pending.addr,
 		  state->pending.format,
 		  state->pending.width, state->pending.height);
-	{
-		static int ares_n;
-
-		if (ares_n++ < 12)
-			ARES_MARK("ARESOVL: idx=%u en=%d addr=%#llx fmt=%#x %ux%u pitch=%u\n",
-				  idx, state->pending.enable,
-				  (unsigned long long)state->pending.addr,
-				  state->pending.format,
-				  state->pending.width, state->pending.height,
-				  state->pending.pitch);
-	}
+	/* ares: gated by ares_log_on only - the layer geometry/pitch is what
+	 * tells a wrong-stride scanout apart from a DSC/DSI problem */
+	ARES_MARK("ARESOVL: idx=%u en=%d addr=%#llx fmt=%#x %ux%u pitch=%u\n",
+		  idx, state->pending.enable,
+		  (unsigned long long)state->pending.addr,
+		  state->pending.format,
+		  state->pending.width, state->pending.height,
+		  state->pending.pitch);
 	struct mtk_disp_ovl *ovl = comp_to_ovl(comp);
 
 	if (ares_force_ovl_addr && idx == 0) {
