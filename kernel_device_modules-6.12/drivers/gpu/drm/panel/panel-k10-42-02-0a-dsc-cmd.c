@@ -1141,7 +1141,7 @@ module_param_cb(ares_reinit, &ares_reinit_ops, NULL, 0200);
  * driver's bring-up commit to the first DRM client commit.  Powering it down
  * there produces black -> boot logo -> garbled frame before TWRP draws.
  */
-static bool ares_keep_panel_on = true;
+static bool ares_keep_panel_on = false;
 /* ares: the bootloader already initialised the panel; re-sending the init table
  * blanks it (0x28/0x10) and that is the flash seen at the hand-over */
 static bool ares_skip_first_init;   /* ares: 4.19 always runs lcm_panel_init on first enable */
