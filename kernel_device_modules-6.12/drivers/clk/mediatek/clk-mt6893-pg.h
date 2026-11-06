@@ -47,6 +47,9 @@ struct pg_callbacks {
 /* register new pg_callbacks and return previous pg_callbacks. */
 extern struct pg_callbacks *register_pg_callback(struct pg_callbacks *pgcb);
 void mtk_check_subsys_swcg(enum subsys_id id);
-extern struct provider_clk *get_all_provider_clks(void);
+/* ares: 6.12's clkchk.h declares it as (bool is_internal); the 4.19
+ * spelling here conflicted with that prototype.
+ */
+extern struct provider_clk *get_all_provider_clks(bool is_internal);
 extern struct clk *__clk_lookup(const char *name);
 #endif/* __DRV_CLK_MT6893_PG_H */

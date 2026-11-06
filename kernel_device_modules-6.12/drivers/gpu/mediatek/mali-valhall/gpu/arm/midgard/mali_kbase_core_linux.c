@@ -187,6 +187,121 @@ static void get_rec_addr(void)
 	   int i;
 	   unsigned char *ptr;
 
+	   /*
+	    * ares: the SCMI/tinysys nodes are missing from the DT this kernel
+	    * booted, and the earlier diagnostic placed in mtk-mbox-mailbox ran
+	    * before the console ring window, so it was scrolled away.  Probe the
+	    * DT here, in mali's probe, which is inside the captured window.
+	    */
+	   {
+		   static const char *const paths[] = {
+			   "/firmware", "/firmware/scmi",
+			   "/firmware/scmi/protocol@80",
+			   "/tinysys_mbox@10451000", "/ssram1@10450000",
+			   "/ssram2@10460000", "/sspm@10400000",
+		   };
+		   struct device_node *np, *ch;
+		   int pi;
+
+		   for (pi = 0; pi < ARRAY_SIZE(paths); pi++) {
+			   np = of_find_node_by_path(paths[pi]);
+			   pr_notice("ares-dt2: %-30s %s\n", paths[pi],
+				     np ? "present" : "MISSING");
+			   of_node_put(np);
+		   }
+		   np = of_find_node_by_path("/firmware");
+		   if (np) {
+			   for_each_child_of_node(np, ch)
+				   pr_notice("ares-dt2: /firmware child: %s\n",
+					     ch->full_name);
+			   of_node_put(np);
+		   }
+
+		   /* 路径无关的判定：按 compatible 找，打印真实 full_name */
+		   {
+			   static const char *const compats[] = {
+				   "mediatek,sspm",
+				   "mediatek,tinysys_mbox",
+				   "arm,scmi",
+				   "arm,scmi-shmem",
+				   "mediatek,mt6893-scpsys-clk",
+				   "mediatek,mt6893-scpsys",
+			   };
+			   int ci;
+
+			   for (ci = 0; ci < ARRAY_SIZE(compats); ci++) {
+				   np = of_find_compatible_node(NULL, NULL, compats[ci]);
+				   pr_notice("ares-dt3: %-26s -> %s\n", compats[ci],
+					     np ? np->full_name : "not found");
+				   of_node_put(np);
+			   }
+
+			   /* 关键：platform device 到底有没有被创建 */
+			   {
+				   static const char *const cc[] = {
+					   "arm,scmi", "mediatek,tinysys_mbox",
+				   };
+				   int k;
+
+				   for (k = 0; k < ARRAY_SIZE(cc); k++) {
+					   struct platform_device *pd;
+
+					   np = of_find_compatible_node(NULL, NULL, cc[k]);
+					   if (!np) {
+						   pr_notice("ares-dt4: %-22s node=not found\n", cc[k]);
+						   continue;
+					   }
+					   pd = of_find_device_by_node(np);
+					   pr_notice("ares-dt4: %-22s node=%s avail=%d parent=%s dev=%s\n",
+						     cc[k], np->full_name,
+						     of_device_is_available(np),
+						     np->parent ? np->parent->full_name : "(none)",
+						     pd ? (pd->dev.driver ? pd->dev.driver->name : "bound-pending")
+							: "NO-DEVICE");
+					   if (pd)
+						   platform_device_put(pd);
+					   of_node_put(np);
+				   }
+			   }
+
+			   /* scmi 的 platform device 是否存在 / 是否绑定 / 是否 defer */
+			   {
+				   struct device_node *sn, *mn;
+				   struct platform_device *spd, *mpd;
+
+				   sn = of_find_compatible_node(NULL, NULL, "arm,scmi");
+				   spd = sn ? of_find_device_by_node(sn) : NULL;
+				   pr_notice("ares-dt5: scmi node=%s dev=%s driver=%s status=%s\n",
+					     sn ? sn->full_name : "none",
+					     spd ? "yes" : "NO",
+					     (spd && spd->dev.driver) ? spd->dev.driver->name : "(unbound)",
+					     (spd && spd->dev.driver) ? "bound" : "deferred-or-failed");
+				   if (spd) platform_device_put(spd);
+				   of_node_put(sn);
+
+				   mn = of_find_compatible_node(NULL, NULL, "mediatek,tinysys_mbox");
+				   mpd = mn ? of_find_device_by_node(mn) : NULL;
+				   pr_notice("ares-dt5: mbox node=%s dev=%s driver=%s\n",
+					     mn ? mn->full_name : "none",
+					     mpd ? "yes" : "NO",
+					     (mpd && mpd->dev.driver) ? mpd->dev.driver->name : "(unbound)");
+				   if (mpd) platform_device_put(mpd);
+				   of_node_put(mn);
+			   }
+
+			   np = of_find_node_by_path("/");
+			   if (np) {
+				   int n = 0;
+				   for_each_child_of_node(np, ch) {
+					   if (n++ < 14)
+						   pr_notice("ares-dt3: root child %s\n",
+							     ch->full_name);
+				   }
+				   of_node_put(np);
+			   }
+		   }
+	   }
+
 	   /* get sspm reserved mem */
 	   rec_phys_addr = sspm_reserve_mem_get_phys(GPU_MEM_ID);
 	   rec_virt_addr = sspm_reserve_mem_get_virt(GPU_MEM_ID);
@@ -194,8 +309,13 @@ static void get_rec_addr(void)
 
 	   /* clear */
 	   ptr = (unsigned char *)(uintptr_t)rec_virt_addr;
-	   for (i = 0; i < rec_size; i++)
-			ptr[i] = 0x0;
+	   if (ptr && rec_size > 0) {
+		   for (i = 0; i < rec_size; i++)
+			   ptr[i] = 0x0;
+	   } else {
+		   pr_notice("ares: sspm GPU region not ready (virt=%px size=%llu), skip clear\n",
+			     ptr, (unsigned long long)rec_size);
+	   }
 
 	   gpu_info_ref = (struct v1_data *)(uintptr_t)rec_virt_addr;
 #endif
@@ -5487,6 +5607,20 @@ static int kbase_platform_device_probe(struct platform_device *pdev)
 {
 	struct kbase_device *kbdev;
 	int err = 0;
+
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_SUPPORT)
+	/*
+	 * ares: defer until sspm.  The GPU_MEM_ID region is created by sspm_v3,
+	 * which itself waits for the SCMI tinysys protocol.  At boot sspm can
+	 * still be in -EPROBE_DEFER when mali probes, so the region does not
+	 * exist yet: probing now would run get_rec_addr() over a NULL pointer.
+	 */
+	if (!sspm_reserve_mem_get_virt(GPU_MEM_ID)) {
+		dev_info(&pdev->dev,
+			 "ares: sspm reserved memory not ready, deferring probe\n");
+		return -EPROBE_DEFER;
+	}
+#endif
 
 #if MTK_SKIP_LOCK_PROVE
 	lockdep_off();

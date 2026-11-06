@@ -20,6 +20,66 @@
 #include <mtk_gpufreq.h>
 #include "gpu_bm.h"
 
+/*
+ * ares: device_modules is built as external modules, so the object-y QoS
+ * framework in drivers/misc/mediatek/qos is never compiled and
+ * qos_ipi_to_sspm_command() has no provider.  GPU BM only needs
+ * QOS_IPI_SETUP_GPU_INFO (firmware command 14 in the mt6893 qos ipi_pin
+ * table), so send it on IPIS_C_QOS directly instead of skipping the
+ * handshake.
+ */
+#if IS_ENABLED(CONFIG_MTK_TINYSYS_SSPM_V2)
+#include <linux/mutex.h>
+#include <linux/soc/mediatek/mtk_tinysys_ipi.h>
+#include <sspm_ipi_id.h>
+#include <sspm_define.h>
+
+static DEFINE_MUTEX(ares_qos_ipi_lock);
+static int ares_qos_ipi_ack;
+static bool ares_qos_ipi_ready;
+
+int qos_ipi_to_sspm_command(void *buffer, int slot)
+{
+	struct qos_ipi_data *d = buffer;
+	int ret, ack;
+	int slot_num = sizeof(struct qos_ipi_data) / SSPM_MBOX_SLOT_SIZE;
+
+	if (!d || d->cmd != QOS_IPI_SETUP_GPU_INFO)
+		return -1;
+
+	mutex_lock(&ares_qos_ipi_lock);
+	if (!ares_qos_ipi_ready) {
+		ret = mtk_ipi_register(&sspm_ipidev, IPIS_C_QOS, NULL, NULL,
+					&ares_qos_ipi_ack);
+		if (ret) {
+			pr_info("ares: IPIS_C_QOS register failed (%d)\n", ret);
+			mutex_unlock(&ares_qos_ipi_lock);
+			return -1;
+		}
+		ares_qos_ipi_ready = true;
+	}
+
+	if (slot > slot_num) {
+		mutex_unlock(&ares_qos_ipi_lock);
+		return -1;
+	}
+
+	d->cmd = 14;	/* QOS_IPI_SETUP_GPU_INFO on the firmware side */
+	ares_qos_ipi_ack = 0;
+	ret = mtk_ipi_send_compl(&sspm_ipidev, IPIS_C_QOS, IPI_SEND_POLLING,
+				buffer, slot_num, 2000);
+	ack = ares_qos_ipi_ack;
+	mutex_unlock(&ares_qos_ipi_lock);
+
+	if (ret) {
+		pr_info("ares: qos ipi send failed (%d)\n", ret);
+		return -1;
+	}
+	return ack;
+}
+#endif
+
+
 struct v1_data *gpu_info_buf;
 static int gpu_bm_inited;
 static int g_mode_sport_flag;

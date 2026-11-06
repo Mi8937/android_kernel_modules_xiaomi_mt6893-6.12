@@ -64,20 +64,13 @@ static int led_pwm_set(struct mt_led_data *mdev,
 
 __attribute__((nonnull))
 static int led_pwm_add(struct device *dev, struct mt_leds_pwm *priv,
-		       struct led_pwm *led, struct fwnode_handle *fwnode)
+		       struct led_pwm *led, struct pwm_device *pwm)
 {
 
 	int ret;
 	struct led_pwm_data *led_dat = &priv->leds[priv->num_leds];
 
-	led_dat->pwm = devm_fwnode_pwm_get(dev, fwnode, NULL);
-	if (IS_ERR(led_dat->pwm)) {
-		ret = PTR_ERR(led_dat->pwm);
-		dev_notice(dev,
-			"unable to request PWM for %s: %d\n",
-			led->name, ret);
-		return ret;
-	}
+	led_dat->pwm = pwm;
 
 	pwm_init_state(led_dat->pwm, &led_dat->pwmstate);
 
@@ -96,6 +89,7 @@ static int led_pwm_create_fwnode(struct device *dev, struct mt_leds_pwm *priv)
 	struct fwnode_handle *fwnode;
 	struct led_pwm led;
 	struct led_pwm_data *led_data;
+	struct pwm_device *pwm;
 	int ret = 0;
 
 	pr_info("create fwnode begain +++");
@@ -104,6 +98,24 @@ static int led_pwm_create_fwnode(struct device *dev, struct mt_leds_pwm *priv)
 
 	device_for_each_child_node(dev, fwnode) {
 		led_data = &priv->leds[priv->num_leds];
+
+		/*
+		 * ares: fetch the PWM *before* parsing.  mt_leds_parse_dt()
+		 * publishes the descriptor into the global leds_info table, and
+		 * -EPROBE_DEFER makes devm release priv, which used to leave a
+		 * stale entry behind that get_desp_index() later dereferenced.
+		 * \(disp_pwm is a DRM component; on this board it shows up only
+		 * after the whole display chain binds.)
+		 */
+		pwm = devm_fwnode_pwm_get(dev, fwnode, NULL);
+		if (IS_ERR(pwm)) {
+			ret = PTR_ERR(pwm);
+			dev_notice(dev, "pwm not ready, defer before publishing: %d, %d\n",
+				ret, priv->num_leds);
+			fwnode_handle_put(fwnode);
+			return ret;
+		}
+
 		ret = mt_leds_parse_dt(&led_data->m_led, fwnode);
 		if (ret < 0) {
 			fwnode_handle_put(fwnode);
@@ -115,7 +127,7 @@ static int led_pwm_create_fwnode(struct device *dev, struct mt_leds_pwm *priv)
 		led_data->m_led.mtk_conn_id_get = led_pwm_get_conn_id;
 		led_data->m_led.desp.connector_id = mtk_drm_get_conn_obj_id_from_idx(led_data->m_led.desp.index, 0);
 
-		ret = led_pwm_add(dev, priv, &led, fwnode);
+		ret = led_pwm_add(dev, priv, &led, pwm);
 		priv->num_leds++;
 		if (ret) {
 			fwnode_handle_put(fwnode);

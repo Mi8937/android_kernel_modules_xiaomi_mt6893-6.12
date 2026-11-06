@@ -1022,7 +1022,36 @@ cpus {
 		 */
 	};
 
+	firmware: firmware {
+		scmi: scmi {
+			compatible = "arm,scmi";
+			status = "disabled";
+			mboxes = <&tinysys_mbox 0>, <&tinysys_mbox 1>;
+			shmem = <&scmi_tx_shmem>, <&scmi_rx_shmem>;
+			mbox-names = "tx", "rx";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			scmi_tinysys: protocol@80 {
+				reg = <0x80>;
+				scmi-qos = <1>;
+				scmi-pmic = <2>;
+				scmi-met = <3>;
+				scmi-gpupm = <6>;
+				scmi-plt = <7>;
+				scmi-smi = <8>;
+				scmi-cm = <9>;
+				scmi-slbc = <10>;
+				scmi-ssc = <11>;
+				scmi-apmcupm = <12>;
+				scmi-mminfra = <13>;
+			};
+		};
+	};
+
 	soc {
+
+
 		#address-cells = <2>;
 		#size-cells = <2>;
 		compatible = "simple-bus";
@@ -2066,6 +2095,71 @@ cpus {
 			page-size = <0x200000>;
 			interrupts = <GIC_SPI 200 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
+
+
+		/*
+		 * ares: SCMI / tinysys transport for the MT6893 SSPM.
+		 *
+		 * The platform config selects CONFIG_MTK_TINYSYS_SSPM_V3, which is the
+		 * SCMI-based generation (Kconfig: V0/V1/V2 = Tinysys IPI, V3 = SCMI), and
+		 * the tree's SCMI consumers (mediatek-drm, mtk-mml, mtk-mminfra-debug,
+		 * mtk_peak_power_budget, slbc_ipi, gpufreq's gpupm, qos) resolve
+		 * scmi_tinysys_* through the protocol@80 device.  mt6893.dtsi shipped
+		 * only the legacy IPI style sspm@10400000 node, so tinysys-scmi never
+		 * probed, sspm_v3 kept returning -EPROBE_DEFER ("tinfo is Null"), and
+		 * sspm reserved memory (the GPU region used by ged/mali) was never
+		 * initialised - get_rec_addr() then cleared through a NULL pointer.
+		 *
+		 * Addresses/IRQs come from this SoC's own sspm node:
+		 *   mbox0_base = 0x10451000 (interrupt-name "mbox0" = GIC_SPI 244)
+		 *   mbox1_base = 0x10461000 (interrupt-name "mbox1" = GIC_SPI 245)
+		 * and the two 0x80-byte message queues live at the head of those SRAM
+		 * windows, exactly as on mt6789.
+		 */
+
+
+
+		ssram1@10450000 {
+			compatible = "mmio-sram_1";
+			status = "disabled";
+			reg = <0x0 0x10450000 0x0 0x80>;
+
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0x0 0x10450000 0x80>;
+
+			scmi_tx_shmem: tiny_mbox@0 {
+				compatible = "arm,scmi-shmem", "arm,scmi-tx-shmem";
+				reg = <0x0 0x80>;
+			};
+		};
+
+		ssram2@10460000 {
+			compatible = "mmio-sram_2";
+			status = "disabled";
+			reg = <0x0 0x10460000 0x0 0x80>;
+
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0 0x0 0x10460000 0x80>;
+
+			scmi_rx_shmem: tiny_mbox@1 {
+				compatible = "arm,scmi-shmem", "arm,scmi-rx-shmem";
+				reg = <0x0 0x80>;
+			};
+		};
+
+		tinysys_mbox: tinysys_mbox@10451000 {
+			compatible = "mediatek,tinysys_mbox";
+			status = "disabled";
+			reg = <0 0x10451000 0 0x1000>,
+			      <0 0x10461000 0 0x1000>;
+			shmem = <&scmi_tx_shmem>, <&scmi_rx_shmem>;
+			interrupts = <GIC_SPI 244 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 245 IRQ_TYPE_LEVEL_HIGH 0>;
+			#mbox-cells = <1>;
+		};
+
 
 		sspm@10400000 {
 		compatible = "mediatek,sspm";
@@ -8754,6 +8848,8 @@ cpus {
 			bias-disable;
 		};
 	};
+
+
 };
 
 #include "trusty.dtsi"

@@ -370,6 +370,20 @@ static const char *slave_type_to_string(uint32_t slave_type)
  */
 static void print_slave_vio_mask_sta(int slave_type)
 {
+	static unsigned int ares_mask_dump_cnt;
+
+	/* ares: suppress repeated violation: a userspace daemon polling a
+	 * forbidden register produced thousands of these dumps and filled
+	 * the 256 KiB pstore console zone.  Keep the first few, then only a
+	 * rate-limited one-liner; the clear/mask flow is unchanged.
+	 */
+	if (ares_mask_dump_cnt++ >= 3) {
+		if (printk_ratelimit())
+			pr_warn(PFX "further VIO mask dumps suppressed (count %u)\n",
+				ares_mask_dump_cnt);
+		return;
+	}
+
 	struct mtk_devapc_vio_info *vio_info = mtk_devapc_ctx->soc->vio_info;
 	uint32_t slave_type_num = mtk_devapc_ctx->soc->slave_type_num;
 	void __iomem *pd_vio_shift_sta_reg;
@@ -407,19 +421,19 @@ static void devapc_vio_info_print(void)
 
 	/* Print violation information */
 	if (vio_info->write)
-		pr_info(PFX "Write Violation\n");
+		pr_debug(PFX "Write Violation\n");
 	else if (vio_info->read)
-		pr_info(PFX "Read Violation\n");
+		pr_debug(PFX "Read Violation\n");
 	else
-		pr_err(PFX "R/W Violation are not raised\n");
+		pr_debug(PFX "R/W Violation are not raised\n");
 
-	pr_info(PFX "%s%x, %s%x, %s%x, %s%x\n",
+	pr_debug(PFX "%s%x, %s%x, %s%x, %s%x\n",
 			"Vio Addr:0x", vio_info->vio_addr,
 			"High:0x", vio_info->vio_addr_high,
 			"Bus ID:0x", vio_info->master_id,
 			"Dom ID:0x", vio_info->domain_id);
 
-	pr_info(PFX "%s - %s%s, %s%x\n",
+	pr_debug(PFX "%s - %s%s, %s%x\n",
 			"Violation",
 			"Current Process:", current->comm,
 			"PID:", current->pid);
@@ -563,7 +577,7 @@ static uint32_t sync_vio_dbg(int slave_type, uint32_t shift_bit)
 		;
 
 	if ((readl(pd_vio_shift_con_reg) & 0x3) == 0x3) {
-		pr_info(PFX "[DEBUG] sync successfully!\n");
+		pr_debug(PFX "[DEBUG] sync successfully!\n");
 		sync_done = 1;
 	} else {
 		sync_done = 0;
@@ -590,7 +604,7 @@ static uint32_t sync_vio_dbg(int slave_type, uint32_t shift_bit)
 
 	reg = mtk_devapc_pd_get(slave_type, APC_CON, 0);
 	if (reg)
-		pr_info(PFX "[DEBUG] After sync, APC_CON: 0x%x\n", readl(reg));
+		pr_debug(PFX "[DEBUG] After sync, APC_CON: 0x%x\n", readl(reg));
 
 	/* Disable shift mechanism */
 	writel(0x0, pd_vio_shift_con_reg);
@@ -740,11 +754,11 @@ static void mtk_devapc_vio_check(int slave_type, int *shift_bit)
 	vio_shift_sta = readl(mtk_devapc_pd_get(slave_type, VIO_SHIFT_STA, 0));
 
 	if (!vio_shift_sta) {
-		pr_info(PFX "violation is triggered before. %s:0x%x\n",
+		pr_debug(PFX "violation is triggered before. %s:0x%x\n",
 				"shift_bit", *shift_bit);
 
 	} else if (vio_shift_sta & (0x1UL << *shift_bit)) {
-		pr_info(PFX "%s: 0x%x is matched with %s:%d\n",
+		pr_debug(PFX "%s: 0x%x is matched with %s:%d\n",
 				"vio_shift_sta", vio_shift_sta,
 				"shift_bit", *shift_bit);
 
@@ -1058,6 +1072,9 @@ static void devapc_extra_handler(int slave_type, const char *vio_master,
  */
 static void devapc_dump_info(bool booting)
 {
+	static unsigned int ares_dump_cnt;
+	bool ares_quiet = (ares_dump_cnt++ >= 3);
+
 	uint32_t slave_type_num = mtk_devapc_ctx->soc->slave_type_num;
 	const struct mtk_device_info **device_info;
 	const struct mtk_device_num *ndevices;
@@ -1109,6 +1126,15 @@ static void devapc_dump_info(bool booting)
 					"slave_type", slave_type,
 					"vio_index", vio_idx);
 
+		if (ares_quiet) {
+			mask_module_irq(slave_type, vio_idx, false);
+			set_devapc_subsys_power_off(ndevices[slave_type].devapc_type);
+			if (printk_ratelimit())
+				pr_warn(PFX "violation report suppressed (slave_type:0x%x vio_index:0x%x)\n",
+					slave_type, vio_idx);
+			continue;
+		}
+
 		perm = get_permission(slave_type, index, vio_info->domain_id);
 
 		vio_master = mtk_devapc_ctx->soc->master_get(
@@ -1155,6 +1181,9 @@ static void devapc_dump_info(bool booting)
  */
 static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 {
+	static unsigned int ares_irq_cnt;
+	bool ares_quiet = (ares_irq_cnt++ >= 3);
+
 	uint32_t slave_type_num = mtk_devapc_ctx->soc->slave_type_num;
 	uint32_t irq_type_num = IRQ_TYPE_NUM_DEFAULT;
 	const struct mtk_device_info **device_info;
@@ -1200,7 +1229,7 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 			goto out;
 	}
 
-	pr_info(PFX "devapc irq type: %d\n", mtk_devapc_ctx->current_irq_type);
+	pr_debug(PFX "devapc irq type: %d\n", mtk_devapc_ctx->current_irq_type);
 
 	/* There are multiple DEVAPC_PD */
 	for (slave_type = 0; slave_type < slave_type_num; slave_type++) {
@@ -1242,6 +1271,15 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 					"slave_type", slave_type,
 					"vio_index", vio_idx);
 
+		if (ares_quiet) {
+			mask_module_irq(slave_type, vio_idx, false);
+			set_devapc_subsys_power_off(ndevices[slave_type].devapc_type);
+			if (printk_ratelimit())
+				pr_warn(PFX "violation report suppressed (slave_type:0x%x vio_index:0x%x)\n",
+					slave_type, vio_idx);
+			continue;
+		}
+
 		perm = get_permission(slave_type, index, vio_info->domain_id);
 
 		vio_master = mtk_devapc_ctx->soc->master_get(
@@ -1281,7 +1319,7 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 			vio_info->vio_addr,vio_type);
 		mask_module_irq(slave_type, vio_idx, false);
 	} else if (vio_type == DEVAPC_VIO_NO_VIO_FOUND) {
-		pr_info(PFX "WARNING: No violation found in irq_type: %d\n", mtk_devapc_ctx->current_irq_type);
+		pr_debug(PFX "WARNING: No violation found in irq_type: %d\n", mtk_devapc_ctx->current_irq_type);
 	} else {
 		pr_info(PFX "WARNING: Abnormal status in irq_type: %d\n", mtk_devapc_ctx->current_irq_type);
 	}

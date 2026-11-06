@@ -2889,9 +2889,52 @@ void mtk_dsi_porch_config(struct mtk_dsi *dsi, struct cmdq_pkt *handle)
 }
 #endif
 
+static void mtk_dsi_mode_set(struct mtk_dsi *dsi,
+			     struct drm_display_mode *adjusted);
+
 static int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 {
 	int ret;
+
+#ifndef CONFIG_FPGA_EARLY_PORTING
+	/* ares: probe keeps the LK DSI alive (clk_refcnt = 1), so
+	 * mtk_dsi_poweron() returns early and never runs
+	 * mtk_dsi_set_data_rate(); the 6.12 atomic path also never calls
+	 * encoder->mode_set.  Apply the panel data rate and the DPHY lane
+	 * configuration here, before PHY timing is derived from it, or the
+	 * MIPI PLL keeps the bootloader rate and the panel decodes garbage.
+	 */
+	/* ares: 6.12 atomic never calls encoder->mode_set, so dsi->vm was
+	 * never filled and every DSI porch/timing register was programmed
+	 * with 0.  Take the CRTC adjusted mode here (preconfig runs on
+	 * every enable, after init_para filled the mode).
+	 */
+	if (dsi->ddp_comp.mtk_crtc && dsi->ddp_comp.mtk_crtc->base.state) {
+		struct drm_crtc_state *cstate =
+			dsi->ddp_comp.mtk_crtc->base.state;
+		struct drm_display_mode *m = &cstate->adjusted_mode;
+
+		if (!m->htotal && cstate->mode.htotal)
+			m = &cstate->mode;
+		mtk_dsi_mode_set(dsi, m);
+		pr_info("ARESDBG dsi: vm %ux%u hfp=%u hbp=%u hsync=%u vfp=%u vbp=%u vsync=%u\n",
+			dsi->vm.hactive, dsi->vm.vactive, dsi->vm.hfront_porch,
+			dsi->vm.hback_porch, dsi->vm.hsync_len, dsi->vm.vfront_porch,
+			dsi->vm.vback_porch, dsi->vm.vsync_len);
+	}
+
+	if (mtk_dsi_set_data_rate(dsi) < 0)
+		DDPPR_ERR("ares: set data rate failed\n");
+	if (dsi->ext) {
+		if (dsi->ext->params->is_cphy)
+			mtk_mipi_tx_cphy_lane_config(dsi->phy, dsi->ext,
+						     !dsi->is_slave);
+		else
+			mtk_mipi_tx_dphy_lane_config(dsi->phy, dsi->ext,
+						     !dsi->is_slave);
+	}
+	pr_info("ARESDBG dsi: preconfig rate=%u\n", dsi->data_rate);
+#endif
 
 	ret = mtk_dsi_poweron(dsi);
 	if (ret < 0) {
@@ -4260,13 +4303,11 @@ int mtk_dsi_esd_cmp(struct mtk_ddp_comp *comp, void *handle, void *slot)
 		if (lcm_esd_tb->mask_list[0])
 			chk_val = chk_val & lcm_esd_tb->mask_list[0];
 
-		DDPPR_ERR("%s: [DSI]cmp fail: register:0x%x read(0x%x)!=expect(0x%x)\n",
-				 	 __func__, lcm_esd_tb->cmd, chk_val, lcm_esd_tb->para_list[0]);
 		if (chk_val == lcm_esd_tb->para_list[0]) {
 			ret = 0;
 		} else {
-			DDPINFO("[DSI]cmp fail:read(0x%x)!=expect(0x%x)\n",
-				  chk_val, lcm_esd_tb->para_list[0]);
+			DDPPR_ERR("%s: [DSI]cmp fail: register:0x%x read(0x%x)!=expect(0x%x)\n",
+				 __func__, lcm_esd_tb->cmd, chk_val, lcm_esd_tb->para_list[0]);
 			ret = -1;
 			break;
 		}
@@ -7434,6 +7475,8 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		mode = (struct drm_display_mode **)params;
 		*mode = list_first_entry(&dsi->conn.modes,
 			struct drm_display_mode, head);
+		DDPPR_ERR("ares: DSI_GET_TIMING panel %px modes_next %px ret %px\n",
+			dsi->panel, dsi->conn.modes.next, *mode);
 		break;
 
 	case DSI_GET_MODE_BY_MAX_VREFRESH:
@@ -7685,6 +7728,24 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		unsigned int i = 0, max_fps = 0;
 
 		mutex_lock(&dsi->conn.dev->mode_config.mutex);
+		/* ares: nothing has probed the connector before the first crtc
+		 * enable, so dsi->conn.modes was empty, DSI_SET_CRTC_AVAIL_MODES
+		 * copied 0 modes and the first mode switch dereferenced a NULL
+		 * mode and panicked.  Fill the connector mode list on demand and
+		 * report why it stays empty.
+		 */
+		{
+			int ares_ret = 0;
+
+			if (list_empty(&dsi->conn.modes) && dsi->panel)
+				ares_ret = mtk_dsi_connector_get_modes(&dsi->conn);
+			if (list_empty(&dsi->conn.modes))
+				DDPPR_ERR("ares: connector modes empty (panel %px, get_modes %d)\n",
+					dsi->panel, ares_ret);
+			else
+				DDPPR_ERR("ares: connector modes ready (panel %px, get_modes %d)\n",
+					dsi->panel, ares_ret);
+		}
 		crtc->avail_modes_num = 0;
 		list_for_each_entry(m, &dsi->conn.modes, head)
 			crtc->avail_modes_num++;

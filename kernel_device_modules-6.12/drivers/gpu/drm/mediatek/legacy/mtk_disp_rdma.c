@@ -505,7 +505,13 @@ void mtk_rdma_cal_golden_setting(struct mtk_ddp_comp *comp,
 	unsigned long long width = gsc->dst_width, height = gsc->dst_height;
 	unsigned int Bpp;
 	bool is_dc = gsc->is_dc;
-	unsigned int if_fps = drm_mode_vrefresh(gsc);
+	/* ares: gsc is struct golden_setting_context, not a
+	 * drm_display_mode; the 4.19 original read gsc->vrefresh directly.
+	 * Type-punning it made htotal/vtotal garbage (0) and every RDMA
+	 * golden setting fell back to 60 fps -> wrong RDMA config, OVL
+	 * underflow and a corrupted picture.
+	 */
+	unsigned int if_fps = gsc->vrefresh;
 
 	unsigned int fill_rate = 0;	  /* 100 times */
 	unsigned long long consume_rate = 0; /* 100 times */

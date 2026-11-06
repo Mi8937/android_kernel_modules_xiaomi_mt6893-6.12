@@ -990,6 +990,8 @@ mtk_gem_prime_import(struct drm_device *dev, struct dma_buf *dma_buf)
 
 #endif
 	obj = drm_gem_prime_import(dev, dma_buf);
+	ARES_MARK("ARESBUF: prime import size=%zu obj=%px ret=%ld\n",
+		  dma_buf ? dma_buf->size : 0, obj, IS_ERR(obj) ? PTR_ERR(obj) : 0);
 	if (IS_ERR(obj))
 		return obj;
 

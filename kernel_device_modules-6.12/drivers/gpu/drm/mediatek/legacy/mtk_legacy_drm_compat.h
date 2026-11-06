@@ -175,6 +175,6 @@ struct drm_crtc *mtkfb_get_drmcrtc(void);
  * Bring-up tracing is disabled now that the DRM path works.  It used to
  * print at emergency level and sleep 2 ms per call.
  */
-#define ARES_MARK(...) do { } while (0)
+#define ARES_MARK(...) do { } while (0)   /* diagnostics off again */
 
 #endif /* __MTK_LEGACY_DRM_COMPAT_H */

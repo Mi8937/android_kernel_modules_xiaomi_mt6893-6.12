@@ -1413,8 +1413,10 @@ static int mtk_atomic_check(struct drm_device *dev,
 	int i, ret = 0;
 
 	ret = drm_atomic_helper_check(dev, state);
-	if (ret)
+	if (ret) {
+		ARES_MARK("ARESCM: check helper ret=%d\n", ret);
 		return ret;
+	}
 
 	for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
 		old_state = to_mtk_crtc_state(crtc->state);
@@ -1434,6 +1436,7 @@ static int mtk_atomic_check(struct drm_device *dev,
 		}
 	}
 
+	ARES_MARK("ARESCM: check ret=%d\n", ret);
 	return ret;
 }
 
@@ -1455,6 +1458,24 @@ static int mtk_atomic_commit(struct drm_device *drm,
 	flush_work(&private->commit.work);
 
 	crtc_mask = mtk_atomic_crtc_mask(drm, state);
+	{
+		struct drm_plane *plane;
+		struct drm_plane_state *ps;
+		int pi, cnt = 0;
+
+		for_each_new_plane_in_state(state, plane, ps, pi)
+			cnt++;
+		ARES_MARK("ARESCM: commit async=%d planes=%d mask=%#x\n",
+			  async, cnt, crtc_mask);
+		pi = 0;
+		for_each_new_plane_in_state(state, plane, ps, pi) {
+			ARES_MARK("ARESCM:  pl[%d] %s fb=%px fmt=%#x pitch=%u crtc=%s\n",
+				  pi, plane->name ? plane->name : "?", ps->fb,
+				  ps->fb ? ps->fb->format->format : 0,
+				  ps->fb ? ps->fb->pitches[0] : 0,
+				  ps->crtc ? ps->crtc->name : "none");
+		}
+	}
 
 	DRM_MMP_EVENT_START(mutex_lock, 0, 0);
 	for (i = 0; i < MAX_CRTC; i++) {
@@ -1513,6 +1534,7 @@ err_mutex_unlock:
 
 	mutex_unlock(&private->commit.lock);
 
+	ARES_MARK("ARESCM: commit done async=%d ret=0\n", async);
 	return 0;
 }
 

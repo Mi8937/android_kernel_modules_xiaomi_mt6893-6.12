@@ -5,6 +5,7 @@
 #define MBOX_TIMESTAMP
 
 #include <linux/kernel.h>
+#include <linux/fs.h>
 #include <linux/of_device.h>
 #include <linux/device.h>
 #include <linux/err.h>
@@ -342,9 +343,60 @@ static struct platform_driver tinysys_mbox_drv = {
 		.of_match_table = tinysys_mbox_of_ids,
 	}
 };
+/*
+ * ares: bring-up probe.  The SCMI -> tinysys -> sspm chain only works when the
+ * DT actually carries the nodes; arm,scmi defers silently when they are
+ * missing, which is indistinguishable from "nothing happened" in the log.  Log
+ * the answer once at module load so a single boot tells us the truth.
+ */
+static void __init ares_dt_report(void)
+{
+	static const char *const paths[] = {
+		"/firmware", "/firmware/scmi", "/firmware/scmi/protocol@80",
+		"/tinysys_mbox@10451000", "/ssram1@10450000", "/ssram2@10460000",
+	};
+	struct device_node *np;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(paths); i++) {
+		np = of_find_node_by_path(paths[i]);
+		pr_notice("ares-dt: %-28s %s\n", paths[i], np ? "present" : "MISSING");
+		of_node_put(np);
+	}
+
+	/* 内核实际启动用的那棵 DT 有多大：249143=ROM 基座, 250647=本树基座 */
+	{
+		struct file *f = filp_open("/sys/firmware/fdt", O_RDONLY, 0);
+		if (!IS_ERR(f)) {
+			pr_notice("ares-dt: booted DT size = %lld bytes\n",
+				  (long long)i_size_read(file_inode(f)));
+			filp_close(f, NULL);
+		} else {
+			pr_notice("ares-dt: /sys/firmware/fdt unavailable (%ld)\n",
+				  PTR_ERR(f));
+		}
+	}
+
+	np = of_find_node_by_path("/firmware/scmi");
+	if (np) {
+		struct device_node *mb = of_parse_phandle(np, "mboxes", 0);
+		struct device_node *sh = of_parse_phandle(np, "shmem", 0);
+
+		pr_notice("ares-dt: scmi mboxes[0]=%s shmem[0]=%s status=%s\n",
+			  mb ? mb->full_name : "(none)",
+			  sh ? sh->full_name : "(none)",
+			  of_device_is_available(np) ? "okay" : "disabled");
+		of_node_put(mb);
+		of_node_put(sh);
+		of_node_put(np);
+	}
+}
+
 static __init int mtk_tinysys_mbox_driver(void)
 {
 	u32 err = 0;
+
+	ares_dt_report();
 
 	err = platform_driver_register(&tinysys_mbox_drv);
 	if (err) {

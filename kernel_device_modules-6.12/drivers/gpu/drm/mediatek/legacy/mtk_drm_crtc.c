@@ -540,9 +540,23 @@ struct mtk_ddp_comp *mtk_ddp_comp_request_output(struct mtk_drm_crtc *mtk_crtc)
 
 	for_each_comp_in_crtc_path_reverse(
 		comp, mtk_crtc, i,
-		j)
-		if (mtk_ddp_comp_is_output(comp))
-			return comp;
+		j) {
+		if (!mtk_ddp_comp_is_output(comp))
+			continue;
+
+		/* ares: the CRTC path also carries write-back engines (WDMA0)
+		 * and optional outputs that have no driver on this board
+		 * (DP_INTF0 has funcs == NULL).  Returning those made every
+		 * DSI io_cmd a no-op and init_para bailed out with a NULL timing
+		 * (black screen).  Only a bound, non-writeback output counts.
+		 */
+		if (!comp->funcs || !comp->funcs->io_cmd)
+			continue;
+		if (mtk_ddp_comp_get_type(comp->id) == MTK_DISP_WDMA)
+			continue;
+
+		return comp;
+	}
 
 	/* This CRTC does not contain output comp */
 	return NULL;
@@ -2622,6 +2636,11 @@ static void mtk_crtc_disp_mode_switch_begin(struct drm_crtc *crtc,
 	/* Update mode & adjusted_mode in CRTC */
 	mode = mtk_drm_crtc_avail_disp_mode(crtc,
 		mtk_state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
+	if (!mode) {
+		DDPPR_ERR("%s: no display mode for idx %u, skip switch\n",
+			__func__, mtk_state->prop_val[CRTC_PROP_DISP_MODE_IDX]);
+		return;
+	}
 
 	fps_src = drm_mode_vrefresh(&crtc->state->mode);
 	fps_dst = drm_mode_vrefresh(mode);
@@ -5201,6 +5220,14 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 	/* hold wakelock */
 	mtk_drm_crtc_wk_lock(crtc, 1, __func__, __LINE__);
 
+	/* ares: DRM/fbdev can enable the CRTC before mtk_drm_first_enable()
+	 * runs.  Without avail_modes the CRTC is programmed with a zero
+	 * mode (vrefresh 0), OVL underflows and the panel stays black.
+	 * Fill the parameters here so the very first enable has real timing.
+	 */
+	if (!mtk_crtc->avail_modes_num)
+		mtk_drm_crtc_init_para(crtc);
+
 	mtk_drm_crtc_enable(crtc);
 
 	CRTC_MMP_EVENT_END(index, resume,
@@ -5322,10 +5349,10 @@ struct drm_display_mode *mtk_drm_crtc_avail_disp_mode(struct drm_crtc *crtc,
 		mtk_crtc = to_mtk_crtc(crtc0);
 	}
 
-	if (idx >= mtk_crtc->avail_modes_num) {
-		DDPPR_ERR("%s idx:%u exceed avail_num:%u", __func__,
-			idx, mtk_crtc->avail_modes_num);
-		idx = 0;
+	if (!mtk_crtc->avail_modes || idx >= mtk_crtc->avail_modes_num) {
+		DDPPR_ERR("%s idx:%u exceed avail_num:%u (modes %px)\n", __func__,
+			idx, mtk_crtc->avail_modes_num, mtk_crtc->avail_modes);
+		return NULL;
 	}
 
 	return &mtk_crtc->avail_modes[idx];
@@ -5340,12 +5367,31 @@ void mtk_drm_crtc_init_para(struct drm_crtc *crtc)
 	int en = 1;
 
 	comp = mtk_ddp_comp_request_output(mtk_crtc);
-	if (comp == NULL)
+	if (comp == NULL) {
+		DDPPR_ERR("ares: init_para has no output comp, skip\n");
 		return;
+	}
+
+	/* ares: fill the connector mode list before asking DSI for timing.
+	 * The vendor order asked DSI_GET_TIMING first, which is NULL until the
+	 * connector has been probed, so init_para bailed out and avail_modes
+	 * stayed empty -> black screen, then a NULL mode switch.
+	 */
+	if (drm_crtc_index(&mtk_crtc->base) == 0)
+		mtk_ddp_comp_io_cmd(comp, NULL, DSI_SET_CRTC_AVAIL_MODES,
+				    mtk_crtc);
 
 	mtk_ddp_comp_io_cmd(comp, NULL, DSI_GET_TIMING, &timing);
-	if (timing == NULL)
+	if (timing == NULL && mtk_crtc->avail_modes_num &&
+	    mtk_crtc->avail_modes)
+		timing = &mtk_crtc->avail_modes[0];
+	DDPPR_ERR("ares: init_para comp id %d funcs %px timing %px\n",
+		comp->id, comp->funcs, timing);
+	if (timing == NULL) {
+		DDPPR_ERR("ares: init_para DSI_GET_TIMING NULL (comp id %d)\n",
+			comp->id);
 		return;
+	}
 
 	crtc->mode.hdisplay = timing->hdisplay;
 	crtc->mode.vdisplay = timing->vdisplay;
@@ -5388,7 +5434,7 @@ void mtk_drm_crtc_init_para(struct drm_crtc *crtc)
 
 /* ares: leave the bootloader's overlay programmed so the boot logo stays on
  * screen until the first client frame (otherwise the OVL background = black) */
-static bool ares_preserve_ovl = true;
+static bool ares_preserve_ovl = true;   /* keep the bootloader layers for logo diagnostics */
 module_param(ares_preserve_ovl, bool, 0644);
 MODULE_PARM_DESC(ares_preserve_ovl, "Keep the bootloader OVL state at first enable");
 
@@ -5473,6 +5519,11 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 
 	if (mtk_crtc->enabled) {
 		DDPINFO("crtc%d skip %s\n", crtc_id, __func__);
+		/* ares: an early commit enabled this CRTC; it still needs the
+		 * display parameters (avail_modes) before the next mode switch.
+		 */
+		if (!mtk_crtc->avail_modes_num)
+			mtk_drm_crtc_init_para(crtc);
 		return;
 	}
 	DDPINFO("crtc%d do %s\n", crtc_id, __func__);
@@ -6717,6 +6768,10 @@ static void mtk_drm_crtc_enable_fake_layer(struct drm_crtc *crtc,
 		return;
 
 	DDPINFO("%s\n", __func__);
+	ARES_MARK("ARESCM: fake_layer enter mask=%#x buf0=%px buf1=%px\n",
+		  mtk_crtc->fake_layer.fake_layer_mask,
+		  mtk_crtc->fake_layer.fake_layer_buf[0],
+		  mtk_crtc->fake_layer.fake_layer_buf[1]);
 
 	for (i = 0 ; i < PRIMARY_OVL_PHY_LAYER_NR ; i++) {
 		plane = &mtk_crtc->planes[i].base;
@@ -6741,6 +6796,10 @@ static void mtk_drm_crtc_enable_fake_layer(struct drm_crtc *crtc,
 			pending->enable = true;
 		else
 			pending->enable = false;
+		ARES_MARK("ARESCM: fake_layer[%d] en=%d addr=%#llx fmt=%#x %ux%u pitch=%u\n",
+			  i, pending->enable, (unsigned long long)pending->addr,
+			  pending->format, pending->width, pending->height,
+			  pending->pitch);
 
 		pending->prop_val[PLANE_PROP_ALPHA_CON] = 0x1;
 		pending->prop_val[PLANE_PROP_PLANE_ALPHA] = 0xFF;
@@ -8293,6 +8352,8 @@ int mtk_drm_crtc_getfence_ioctl(struct drm_device *dev, void *data,
 		 MTK_SESSION_DEV(mtk_get_session_id(crtc)),
 		 tl, args->fence_idx,
 		 args->fence_fd);
+	ARES_MARK("ARESBUF: getfence idx=%d fd=%d ret=%d\n",
+		  args->fence_idx, args->fence_fd, ret);
 	return ret;
 }
 

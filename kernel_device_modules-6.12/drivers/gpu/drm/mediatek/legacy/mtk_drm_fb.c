@@ -137,10 +137,14 @@ mtk_drm_framebuffer_init(struct drm_device *dev,
 		return ERR_PTR(-ENOMEM);
 
 	drm_helper_mode_fill_fb_struct(dev, &mtk_fb->base, mode);
+	ARES_MARK("ARESBUF: fb init %dx%d fmt=%#x pitch0=%u obj=%px\n",
+		  mode->width, mode->height, mode->pixel_format,
+		  mode->pitches[0], obj);
 
 	mtk_fb->gem_obj = obj;
 
 	ret = drm_framebuffer_init(dev, &mtk_fb->base, &mtk_drm_fb_funcs);
+	ARES_MARK("ARESBUF: fb register ret=%d\n", ret);
 	if (ret) {
 		DRM_ERROR("failed to initialize framebuffer\n");
 		kfree(mtk_fb);

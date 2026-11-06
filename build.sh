@@ -587,6 +587,26 @@ config() {
     if [ -n "$CONSOLE_APPEND" ]; then
         sedargs+=( -e "s|^CONFIG_CMDLINE=\"\\(.*\\)\"\$|CONFIG_CMDLINE=\"\\1 $CONSOLE_APPEND\"|" )
     fi
+    # ares: LK's cmdline is "loglevel=8 initcall_debug ignore_loglevel", and
+    # ignore_loglevel=true makes loglevel= a no-op, so the 256 KB ramoops
+    # console ring only holds ~3 s of boot.  CONFIG_CMDLINE is appended after
+    # the bootloader's args (CONFIG_CMDLINE_EXTEND), so this clears
+    # ignore_loglevel through its module parameter and lowers the level: the
+    # ring then covers >30 s, at the cost of dropping info-level messages.
+    sedargs+=(
+        -e 's|^CONFIG_CMDLINE="\(.*\)"$|CONFIG_CMDLINE="\1 printk.ignore_loglevel=0"|'
+        # 6.12 GKI does not register a "loglevel=" parameter at all (only
+        # ignore_loglevel), so the bootloader's loglevel=8 is a no-op and the
+        # level comes from CONFIG_CONSOLE_LOGLEVEL_DEFAULT (7).  Drop it to 4
+        # so the 256 KB ramoops console ring covers a long boot instead of 3 s.
+        -e 's|^CONFIG_CONSOLE_LOGLEVEL_DEFAULT=.*|CONFIG_CONSOLE_LOGLEVEL_DEFAULT=4|'
+        # ares: the 256 KB ramoops ring is fixed by the pstore zone, but the
+        # in-memory log buffer is not: grow it to 4 MB so a panic dump keeps
+        # the whole 0->60 s chain (SCMI handshake, tinysys probe, sspm).
+        -e 's|^CONFIG_LOG_BUF_SHIFT=.*|CONFIG_LOG_BUF_SHIFT=22|'
+        -e 's|^CONFIG_CMDLINE="\(.*\)"$|CONFIG_CMDLINE="\1 log_buf_len=4M"|'
+    )
+
     # --no-btf fallback: drop BTF entirely instead of wrapping pahole
     if [ "$NO_BTF" -eq 1 ]; then
         sedargs+=(

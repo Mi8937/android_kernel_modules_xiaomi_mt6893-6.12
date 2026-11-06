@@ -43,6 +43,7 @@ static struct drm_crtc *dev_crtc;
 
 /* add for mm qos */
 static u64 g_freq_steps[MAX_FREQ_STEP];
+static bool g_mmdvfs_ok;
 static int g_freq_level = -1;
 static int step_size = 1;
 
@@ -335,16 +336,28 @@ int mtk_disp_hrt_cond_init(struct drm_crtc *crtc)
 void mtk_drm_mmdvfs_init(void)
 {
 
+	mmdvfs_qos_get_freq_steps(PM_QOS_DISP_FREQ, g_freq_steps, &step_size);
+	/* ares: the mt6893 port has no mmdvfs_pmqos table (the 4.19 node
+	 * was not carried over and 6.12 parses a different layout).  Do not
+	 * add the PM QoS request or program levels in that case: forcing
+	 * level 0 with an empty table drags the MM clock to 0 Hz, which
+	 * underflows OVL and corrupts the picture.  Leave the bootloader
+	 * MM clock alone until MMDVFS is wired up.
+	 */
+	if (!step_size || !g_freq_steps[0]) {
+		pr_err("ares: mmdvfs freq table empty, keep bootloader MM clock\n");
+		return;
+	}
+
 	mtk_pm_qos_add_request(&mm_freq_request, PM_QOS_DISP_FREQ,
 			   PM_QOS_MM_FREQ_DEFAULT_VALUE);
-
-	mmdvfs_qos_get_freq_steps(PM_QOS_DISP_FREQ, g_freq_steps, &step_size);
+	g_mmdvfs_ok = true;
 }
 #endif
 static void mtk_drm_set_mmclk(struct drm_crtc *crtc, int level,
 			const char *caller)
 {
-	if (drm_crtc_index(crtc) != 0)
+	if (!g_mmdvfs_ok || drm_crtc_index(crtc) != 0)
 		return;
 
 	if (level < 0 || level >= MAX_FREQ_STEP)
@@ -370,6 +383,9 @@ void mtk_drm_set_mmclk_by_pixclk(struct drm_crtc *crtc,
 	unsigned int pixclk, const char *caller)
 {
 	int i;
+
+	if (!g_mmdvfs_ok)
+		return;
 
 	if (pixclk >= g_freq_steps[0]) {
 		DDPMSG("%s:error:pixleclk (%d) is to big for mmclk (%llu)\n",

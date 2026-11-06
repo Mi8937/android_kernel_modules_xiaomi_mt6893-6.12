@@ -1102,11 +1102,12 @@ static struct drm_panel *ares_dbg_panel;
  * trigger loop then waits for a TE that never arrives -> black screen).
  * Re-push it shortly after enable, when the DSI is actually running.
  */
-static bool ares_reinit_after_enable = true;   /* required: panel starts only after it */
+static bool ares_reinit_after_enable;   /* ares: 4.19 inits the panel once, never again */
 module_param(ares_reinit_after_enable, bool, 0644);
 MODULE_PARM_DESC(ares_reinit_after_enable, "Re-send the panel init table after DSI enable");
 
 static struct delayed_work ares_reinit_work;
+static bool ares_reinit_work_ready;
 static struct drm_panel *ares_reinit_panel;
 
 static void ares_reinit_work_fn(struct work_struct *work)
@@ -1143,7 +1144,7 @@ module_param_cb(ares_reinit, &ares_reinit_ops, NULL, 0200);
 static bool ares_keep_panel_on = true;
 /* ares: the bootloader already initialised the panel; re-sending the init table
  * blanks it (0x28/0x10) and that is the flash seen at the hand-over */
-static bool ares_skip_first_init = true;
+static bool ares_skip_first_init;   /* ares: 4.19 always runs lcm_panel_init on first enable */
 /* ares: the bootloader already powered the rails - do not re-set their voltage */
 static bool ares_skip_first_power;   /* the rails MUST be re-powered by the kernel */
 module_param(ares_skip_first_power, bool, 0644);
@@ -1355,10 +1356,17 @@ static int lcm_enable(struct drm_panel *panel)
 
 	ctx->enabled = true;
 
+	/* ares: never re-INIT a delayed_work that may still be queued - that
+	 * corrupts the timer list (dead0000... Oops in __run_timer_base).
+	 * Initialise it once, then only re-schedule.
+	 */
 	if (ares_reinit_after_enable && panel == ares_dbg_panel &&
-	    ares_first_init_done && !ares_skip_first_init) {
+	    ares_first_init_done) {
 		ares_reinit_panel = panel;
-		INIT_DELAYED_WORK(&ares_reinit_work, ares_reinit_work_fn);
+		if (!ares_reinit_work_ready) {
+			INIT_DELAYED_WORK(&ares_reinit_work, ares_reinit_work_fn);
+			ares_reinit_work_ready = true;
+		}
 		schedule_delayed_work(&ares_reinit_work, msecs_to_jiffies(150));
 	}
 
