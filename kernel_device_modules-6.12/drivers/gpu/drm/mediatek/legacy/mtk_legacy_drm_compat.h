@@ -172,9 +172,16 @@ struct drm_crtc *mtkfb_get_drmcrtc(void);
  * the console (and therefore the pstore console-ramoops buffer).
  */
 /*
- * Bring-up tracing is disabled now that the DRM path works.  It used to
- * print at emergency level and sleep 2 ms per call.
+ * Bring-up tracing.  It used to print at emergency level and sleep 2 ms
+ * per call, which is why it is gated: there are ~150 call sites and some
+ * of them sit in the flip hot path.  Flip ares_log_on for a few seconds
+ * when a register/state dump is needed.
  */
-#define ARES_MARK(...) do { } while (0)   /* diagnostics off again */
+extern bool ares_log_on;
+#define ARES_MARK(fmt, ...)                                            \
+	do {                                                           \
+		if (ares_log_on)                                       \
+			pr_info("[ARES] " fmt, ##__VA_ARGS__);           \
+	} while (0)
 
 #endif /* __MTK_LEGACY_DRM_COMPAT_H */

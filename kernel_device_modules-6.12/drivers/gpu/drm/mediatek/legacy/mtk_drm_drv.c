@@ -50,6 +50,11 @@ static void mtk_drm_kms_deinit(struct drm_device *drm);
  */
 static bool ares_dma_dev_ovl;
 module_param(ares_dma_dev_ovl, bool, 0644);
+
+/* ares: gate for ARES_MARK bring-up tracing (see mtk_legacy_drm_compat.h) */
+bool ares_log_on;
+module_param(ares_log_on, bool, 0644);
+MODULE_PARM_DESC(ares_log_on, "Enable the ARES_MARK bring-up tracing");
 MODULE_PARM_DESC(ares_dma_dev_ovl, "Allocate GEM through the OVL0 display device");
 
 static bool ares_skip_first_enable;   /* 4.19 flow: display up at bind, before adbd */
