@@ -2687,6 +2687,35 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 		return -EFAULT;
 	}
 
+	{
+		/*
+		 * ares: a job with no visible layer.  The rule chain below has
+		 * nothing to distribute for zero layers and HWC's HRT treats the
+		 * resulting job as failed, so it never fills the DispatcherJob
+		 * layer array and setupHwcLayers() then dereferences NULL:
+		 *   [HRT] run: an error when hrt calculating!
+		 *   SIGSEGV at hwcomposer.mt6893.so+0xcd700
+		 *   ldp w23, w26, [x8]   with [job+6024] == NULL
+		 * SurfaceFlinger restarts, re-inits the panel and the screen
+		 * flickers while boot never completes.  There is simply nothing
+		 * to lay out, so answer with an empty (but valid) result.
+		 */
+		int _empty = 1;
+
+		for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++) {
+			if (info->layer_num[disp_idx] != 0) {
+				_empty = 0;
+				break;
+			}
+		}
+		if (_empty) {
+			ret = copy_layer_info_to_user(disp_info_user, debug_mode);
+			DRM_MMP_EVENT_END(layering, (unsigned long)disp_info_user,
+					(unsigned long)dev);
+			return ret;
+		}
+	}
+
 	print_disp_info_to_log_buffer(&layering_info);
 #ifdef HRT_DEBUG_LEVEL1
 	DDPMSG("[Input data]\n");
