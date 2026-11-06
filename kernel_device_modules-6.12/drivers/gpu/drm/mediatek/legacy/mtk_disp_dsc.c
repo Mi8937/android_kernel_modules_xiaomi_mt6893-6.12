@@ -326,6 +326,49 @@ u8 PPS[128] = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
+/* ares: dump the DSC block so it can be compared with the panel's PPS */
+static struct mtk_ddp_comp *ares_dsc_dbg_comp;
+
+static int ares_dsc_hw_get(char *buf, const struct kernel_param *kp)
+{
+	struct mtk_ddp_comp *comp = ares_dsc_dbg_comp;
+	void __iomem *r;
+	int n;
+
+	if (!comp || !comp->regs)
+		return scnprintf(buf, PAGE_SIZE, "no dsc comp\n");
+	r = comp->regs;
+	n = scnprintf(buf, PAGE_SIZE,
+		"DSC0 CON=%#x PIC_W=%#x PIC_H=%#x SLICE_W=%#x SLICE_H=%#x CHUNK=%#x BUF=%#x MODE=%#x CFG=%#x PAD=%#x\n",
+		readl(r + DISP_REG_DSC_CON),
+		readl(r + DISP_REG_DSC_PIC_W),
+		readl(r + DISP_REG_DSC_PIC_H),
+		readl(r + DISP_REG_DSC_SLICE_W),
+		readl(r + DISP_REG_DSC_SLICE_H),
+		readl(r + DISP_REG_DSC_CHUNK_SIZE),
+		readl(r + DISP_REG_DSC_BUF_SIZE),
+		readl(r + DISP_REG_DSC_MODE),
+		readl(r + DISP_REG_DSC_CFG),
+		readl(r + DISP_REG_DSC_PAD));
+	n += scnprintf(buf + n, PAGE_SIZE - n,
+		"DSC1 CON=%#x PIC_W=%#x PIC_H=%#x SLICE_W=%#x SLICE_H=%#x CHUNK=%#x BUF=%#x MODE=%#x CFG=%#x PAD=%#x\n",
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_CON),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_PIC_W),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_PIC_H),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_SLICE_W),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_SLICE_H),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_CHUNK_SIZE),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_BUF_SIZE),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_MODE),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_CFG),
+		readl(r + DISP_REG_DSC1_OFFSET + DISP_REG_DSC_PAD));
+	return n;
+}
+static const struct kernel_param_ops ares_dsc_hw_ops = {
+	.get = ares_dsc_hw_get,
+};
+module_param_cb(ares_dsc_hw, &ares_dsc_hw_ops, NULL, 0444);
+
 static void mtk_dsc1_config(struct mtk_ddp_comp *comp,
 				 struct mtk_ddp_config *cfg,
 				 struct cmdq_pkt *handle)
@@ -340,6 +383,7 @@ static void mtk_dsc1_config(struct mtk_ddp_comp *comp,
 	unsigned int init_delay_height;
 	struct mtk_panel_dsc_params *dsc_params;
 
+	ares_dsc_dbg_comp = comp;
 	DDPDBG("[%s line:%d]\n", __func__, __LINE__);
 	if (!comp->mtk_crtc || (!comp->mtk_crtc->panel_ext
 				&& !comp->mtk_crtc->is_dual_pipe))
