@@ -2042,6 +2042,37 @@ static int check_disp_info(struct drm_mtk_layering_info *disp_info)
 }
 
 
+#define ARES_LAYER_419_CRTC 3
+
+struct drm_mtk_layer_config_419 {
+	__u32 ovl_id;
+	__u32 src_fmt;
+	int dataspace;
+	__u32 dst_offset_x, dst_offset_y;
+	__u32 dst_width, dst_height;
+	int ext_sel_layer;
+	__u32 src_offset_x, src_offset_y;
+	__u32 src_width, src_height;
+	__u32 layer_caps;
+	__u32 clip;
+	__u8 compress;
+	__u8 secure;
+};
+
+struct drm_mtk_layering_info_419 {
+	struct drm_mtk_layer_config_419 *input_config[ARES_LAYER_419_CRTC];
+	int disp_mode[ARES_LAYER_419_CRTC];
+	int disp_mode_idx[ARES_LAYER_419_CRTC];
+	int layer_num[ARES_LAYER_419_CRTC];
+	int gles_head[ARES_LAYER_419_CRTC];
+	int gles_tail[ARES_LAYER_419_CRTC];
+	int hrt_num;
+	int res_idx;
+	__u32 hrt_weight;
+	__u32 hrt_idx;
+	struct mml_frame_info *mml_cfg[ARES_LAYER_419_CRTC];
+};
+
 static int
 _copy_layer_info_from_disp(struct drm_mtk_layering_info *disp_info_user,
 			   int debug_mode, int disp_idx)
@@ -2070,16 +2101,55 @@ _copy_layer_info_from_disp(struct drm_mtk_layering_info *disp_info_user,
 		memcpy(l_info->input_config[disp_idx],
 		       disp_info_user->input_config[disp_idx], layer_size);
 	} else {
-		if (copy_from_user(l_info->input_config[disp_idx],
+		/*
+		 * ares: the vendor HWC passes the 4.19 drm_mtk_layer_config,
+		 * which is 60 bytes - ours is 72 because of buffer_alloc_id.
+		 * Copying layer_size (72 * n) from the HWC array reads every
+		 * element past the first from the wrong offset, so OVL scans
+		 * out garbage pixels (the garbled screen).  Pull the array with
+		 * the 4.19 stride and widen it element by element.
+		 */
+		struct drm_mtk_layer_config_419 *tmp;
+		unsigned long src_size = sizeof(*tmp) * layer_num;
+		int li;
+
+		tmp = kzalloc(src_size, GFP_KERNEL);
+		if (!tmp)
+			return -ENOMEM;
+
+		if (copy_from_user(tmp,
 				   disp_info_user->input_config[disp_idx],
-				   layer_size)) {
-			DDPPR_ERR("%s:%d copy failed:(0x%p,0x%p), size:%ld\n",
-					__func__, __LINE__,
-					l_info->input_config[disp_idx],
-					disp_info_user->input_config[disp_idx],
-					layer_size);
+				   src_size)) {
+			DDPPR_ERR("%s:%d copy failed, size:%ld\n", __func__,
+					__LINE__, src_size);
+			kfree(tmp);
 			return -EFAULT;
 		}
+
+		for (li = 0; li < layer_num; li++) {
+			struct drm_mtk_layer_config *d =
+				&l_info->input_config[disp_idx][li];
+			struct drm_mtk_layer_config_419 *s419 = &tmp[li];
+
+			d->ovl_id = s419->ovl_id;
+			d->src_fmt = s419->src_fmt;
+			d->dataspace = s419->dataspace;
+			d->dst_offset_x = s419->dst_offset_x;
+			d->dst_offset_y = s419->dst_offset_y;
+			d->dst_width = s419->dst_width;
+			d->dst_height = s419->dst_height;
+			d->ext_sel_layer = s419->ext_sel_layer;
+			d->src_offset_x = s419->src_offset_x;
+			d->src_offset_y = s419->src_offset_y;
+			d->src_width = s419->src_width;
+			d->src_height = s419->src_height;
+			d->layer_caps = s419->layer_caps;
+			d->clip = s419->clip;
+			d->compress = s419->compress;
+			d->secure = s419->secure;
+			d->buffer_alloc_id = 0;
+		}
+		kfree(tmp);
 	}
 
 	return ret;
@@ -2130,11 +2200,44 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 		memcpy(disp_info_user->input_config[disp_idx],
 		       l_info->input_config[disp_idx], layer_size);
 	} else {
-		if (copy_to_user(disp_info_user->input_config[disp_idx],
-				 l_info->input_config[disp_idx], layer_size)) {
-			DDPINFO("[DISP][FB]: copy_to_user failed! line:%d\n",
-				__LINE__);
-			ret = -EFAULT;
+		/* ares: same 4.19/6.12 stride difference on the way back */
+		struct drm_mtk_layer_config_419 *tmp;
+		unsigned long dst_size = sizeof(*tmp) *
+			l_info->layer_num[disp_idx];
+		int li;
+
+		tmp = kzalloc(dst_size, GFP_KERNEL);
+		if (tmp) {
+			for (li = 0; li < l_info->layer_num[disp_idx]; li++) {
+				struct drm_mtk_layer_config *src =
+					&l_info->input_config[disp_idx][li];
+				struct drm_mtk_layer_config_419 *d419 =
+					&tmp[li];
+
+				d419->ovl_id = src->ovl_id;
+				d419->src_fmt = src->src_fmt;
+				d419->dataspace = src->dataspace;
+				d419->dst_offset_x = src->dst_offset_x;
+				d419->dst_offset_y = src->dst_offset_y;
+				d419->dst_width = src->dst_width;
+				d419->dst_height = src->dst_height;
+				d419->ext_sel_layer = src->ext_sel_layer;
+				d419->src_offset_x = src->src_offset_x;
+				d419->src_offset_y = src->src_offset_y;
+				d419->src_width = src->src_width;
+				d419->src_height = src->src_height;
+				d419->layer_caps = src->layer_caps;
+				d419->clip = src->clip;
+				d419->compress = src->compress;
+				d419->secure = src->secure;
+			}
+			if (copy_to_user(disp_info_user->input_config[disp_idx],
+					 tmp, dst_size)) {
+				DDPINFO("[DISP][FB]: copy_to_user failed! line:%d\n",
+					__LINE__);
+				ret = -EFAULT;
+			}
+			kfree(tmp);
 		}
 		kfree(l_info->input_config[disp_idx]);
 	}
@@ -3260,37 +3363,6 @@ static int gen_hrt_pattern(struct drm_device *dev)
  * the vendor HWC aborted in setupHwcLayers() (NULL DispatcherJob layer array),
  * re-initialising the panel in a loop.
  */
-#define ARES_LAYER_419_CRTC 3
-
-struct drm_mtk_layer_config_419 {
-	__u32 ovl_id;
-	__u32 src_fmt;
-	int dataspace;
-	__u32 dst_offset_x, dst_offset_y;
-	__u32 dst_width, dst_height;
-	int ext_sel_layer;
-	__u32 src_offset_x, src_offset_y;
-	__u32 src_width, src_height;
-	__u32 layer_caps;
-	__u32 clip;
-	__u8 compress;
-	__u8 secure;
-};
-
-struct drm_mtk_layering_info_419 {
-	struct drm_mtk_layer_config_419 *input_config[ARES_LAYER_419_CRTC];
-	int disp_mode[ARES_LAYER_419_CRTC];
-	int disp_mode_idx[ARES_LAYER_419_CRTC];
-	int layer_num[ARES_LAYER_419_CRTC];
-	int gles_head[ARES_LAYER_419_CRTC];
-	int gles_tail[ARES_LAYER_419_CRTC];
-	int hrt_num;
-	int res_idx;
-	__u32 hrt_weight;
-	__u32 hrt_idx;
-	struct mml_frame_info *mml_cfg[ARES_LAYER_419_CRTC];
-};
-
 int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 			    struct drm_file *file_priv)
 {
