@@ -12,7 +12,11 @@
 /* Must be the same as item number in region_sizes[], which in
  * /vendor/mediatek/proprietary/hardware/gralloc_extra/ge_misc.cpp
  */
-#define GE_ALLOC_STRUCT_NUM 22
+/* ares: the vendor gralloc_extra in this ROM sends 18 regions
+ * (i32InBufferSize == 76); ged_dispatch() rejects the ioctl when this
+ * is larger, which makes every gralloc allocation fail.
+ */
+#define GE_ALLOC_STRUCT_NUM 18
 #define GE_MAX_REGION_SIZE 8192
 
 GED_ERROR ged_ge_init(void);
