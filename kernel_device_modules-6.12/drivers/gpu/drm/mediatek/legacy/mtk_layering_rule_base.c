@@ -2642,6 +2642,24 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 	unsigned int scn_decision_flag = 0;
 	int crtc_num, crtc_mask;
 	int disp_idx;
+	struct drm_mtk_layering_info kinfo;
+	struct drm_mtk_layering_info *info = disp_info_user;
+
+	/*
+	 * ares: @disp_info_user is a USER pointer.  check_disp_info(),
+	 * set_disp_info() and get_crtc_num() read its fields directly, and on
+	 * arm64 with PAN that is "Unable to handle kernel access to user memory
+	 * outside uaccess routines" - an Oops in the atomic commit thread about
+	 * 22 s into boot, which is what kept the panel re-initialising.
+	 * Copy the descriptor into kernel memory once and work on that; the
+	 * layer_config arrays are still fetched with copy_from_user() below and
+	 * the results still go back through copy_to_user().
+	 */
+	if (!debug_mode) {
+		if (copy_from_user(&kinfo, disp_info_user, sizeof(kinfo)))
+			return -EFAULT;
+		info = &kinfo;
+	}
 
 	DRM_MMP_EVENT_START(layering, (unsigned long)disp_info_user,
 			(unsigned long)dev);
@@ -2656,14 +2674,14 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 		return -EFAULT;
 	}
 
-	if (check_disp_info(disp_info_user) < 0) {
+	if (check_disp_info(info) < 0) {
 		DRM_MMP_MARK(layering, 0, 1);
 		DRM_MMP_EVENT_END(layering, 0, 0);
 		DDPPR_ERR("check_disp_info fail\n");
 		return -EFAULT;
 	}
 
-	if (set_disp_info(disp_info_user, debug_mode)) {
+	if (set_disp_info(info, debug_mode)) {
 		DRM_MMP_MARK(layering, 0, 2);
 		DRM_MMP_EVENT_END(layering, 0, 0);
 		return -EFAULT;
@@ -2796,7 +2814,7 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 	 *		 (layering_info.layer_num[0] << 8) |
 	 *		 layering_info.layer_num[1]);
 	 */
-	crtc_num = get_crtc_num(disp_info_user, &crtc_mask);
+	crtc_num = get_crtc_num(info, &crtc_mask);
 	lye_add_blob_ids(&layering_info, lyeblob_ids, dev, crtc_num, crtc_mask);
 
 	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++)
