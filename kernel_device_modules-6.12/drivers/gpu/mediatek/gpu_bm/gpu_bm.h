@@ -27,6 +27,8 @@
 
 #define GPU_BM_PEAK_INDEX_TOP_LIMIT      (1)
 
+#ifndef MALI_V1_DATA_DEFINED
+#define MALI_V1_DATA_DEFINED
 struct v1_data {
 	unsigned int version;
 	unsigned int ctx;
@@ -34,6 +36,7 @@ struct v1_data {
 	unsigned int job;
 	unsigned int freq;
 };
+#endif /* MALI_V1_DATA_DEFINED */
 
 struct setupfw_t {
 	phys_addr_t phyaddr;

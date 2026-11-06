@@ -17,7 +17,7 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/gpufreq/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/ged/include/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/mediatek/
 
-ifeq ($(CONFIG_MTK_GPU_SUPPORT),y)
+ifneq ($(filter y m,$(CONFIG_MTK_GPU_SUPPORT)),)
 ccflags-$(CONFIG_MTK_QOS_FRAMEWORK) += -DMTK_QOS_FRAMEWORK
 $(info *GPU BM QoS 2.0 QOS Framework defined)
 endif
@@ -27,8 +27,11 @@ ccflags-y += -DMTK_SCMI
 $(info *GPU BM QoS 2.0 SCMI defined)
 endif
 
-#obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos.o
-#mtk_gpu_qos-y := gpu_bm.o
+# ares: ged and mali both call MTKGPUQoS_setup()/MTKGPUQoS_mode(), which live
+# in gpu_bm.o; the module was commented out in this tree, leaving those symbols
+# unresolvable at load time.
+obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos.o
+mtk_gpu_qos-y := gpu_bm.o
 
 #obj-$(CONFIG_MTK_GPU_SUPPORT) += mtk_gpu_qos_bringup.o
 #mtk_gpu_qos_bringup-y := gpu_bm_bringup.o

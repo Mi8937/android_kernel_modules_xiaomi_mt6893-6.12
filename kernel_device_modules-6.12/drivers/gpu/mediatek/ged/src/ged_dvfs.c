@@ -2878,17 +2878,25 @@ void set_api_sync_flag(int flag)
 	} else if ((flag & 0xFFF00000) == 0x55600000) {
 		// pre-throttle cases
 		if ((flag & 0x0000FFFF) == 0xFFFF) {
+#if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
 			set_gpu_pre_throttle(0x27BC86AA, (flag & 0x000F0000) >> 16);
+#endif
+#if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
 			set_gpu_pre_throttle_opp(0x27BC86AA, (flag & 0x000F0000) >> 16);
+#endif
 		} else {
 			if ((flag & 0x0000FF00) > 0) {
 				// set preferred temp.
+#if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
 				set_gpu_pre_throttle(((flag & 0x0000FF00)>>8)*1000, (flag & 0x000F0000) >> 16);
+#endif
 			}
 
 			if ((flag & 0x000000FF) > 0) {
 				// set preferred opp.
+#if IS_ENABLED(CONFIG_MTK_THERMAL_INTERFACE)
 				set_gpu_pre_throttle_opp((flag & 0x000000FF)-1, (flag & 0x000F0000) >> 16);
+#endif
 			}
 		}
 		GED_LOGI("GPT: 0x%08x", (flag & 0x000FFFFF));

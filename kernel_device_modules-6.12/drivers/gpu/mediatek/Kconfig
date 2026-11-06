@@ -299,6 +299,13 @@ config MTK_GHPM_MT6993_SUPPORT
 	  kernel module or not.
 	  Set Y or M to build ghpm kernel driver and set N to disable.
 
+# mali-valhall: the DDK ships its own two-level Kconfig. Without this the
+# CONFIG_MALI_* symbols the Kbuild reads (MALI_MIDGARD, MALI_BASE_MODULES,
+# MALI_MEMORY_GROUP_MANAGER, MALI_DEVFREQ, ...) never exist, and the tree
+# compiles to nothing instead of failing loudly.
+source "$(KCONFIG_EXT_PREFIX)drivers/gpu/mediatek/mali-valhall/base/arm/Kconfig"
+source "$(KCONFIG_EXT_PREFIX)drivers/gpu/mediatek/mali-valhall/gpu/arm/Kconfig"
+
 config MTK_GPU_FWLOG_DEBUG
 	bool "Enable GPU FWLog By Default"
 	default n

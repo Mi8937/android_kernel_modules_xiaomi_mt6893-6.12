@@ -188,10 +188,13 @@ static void setupfw_work_handler(struct work_struct *work)
 	qos_d.u.gpu_info.size = (unsigned int)setupfw_data.size;
 
 #ifdef CONFIG_MTK_TINYSYS_SSPM_V3
+#if defined(MTK_GPU_QOS_SCMI)
 	ret = qos_ipi_to_sspm_scmi_command(qos_d.cmd,
 		qos_d.u.gpu_info.addr,
 		qos_d.u.gpu_info.addr_hi,
 		qos_d.u.gpu_info.size, QOS_IPI_SCMI_SET);
+#endif /* MTK_GPU_QOS_SCMI */
+
 
 	if (ret)
 		pr_info("%s: sspm_ipi_to_scmi fail (%d)\n", __func__, ret);
