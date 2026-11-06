@@ -253,7 +253,7 @@ void mtk_drm_fb_gem_release(struct drm_device *dev)
  * register is 32 bits wide, so a CMA page above 4 GiB can never be displayed.
  * alloc_pages_exact(GFP_DMA32) gives us contiguous low physical memory.
  */
-#define ARES_LOW_SLOTS 8
+#define ARES_LOW_SLOTS 32
 struct ares_low_alloc {
 	void *va;
 	size_t size;
@@ -264,6 +264,32 @@ struct ares_low_alloc {
 	bool fixed;
 };
 static struct ares_low_alloc ares_low_allocs[ARES_LOW_SLOTS];
+
+/* ares: the allocator that produced mtk_gem->cookie; decides how it is freed */
+enum ares_gem_kind {
+	ARES_GEM_DMA = 0,	/* dma_alloc_attrs() on the display master */
+	ARES_GEM_POOL,		/* slice of the scanout reservation (memremap) */
+	ARES_GEM_FB,		/* carve-out of the bootloader framebuffer */
+	ARES_GEM_LOW,		/* alloc_pages_exact(GFP_DMA32) */
+};
+
+/* ares: track a slice that must not be handed back with free_pages_exact() */
+static void ares_low_register_fixed(void *va, dma_addr_t pa, size_t size)
+{
+	int i;
+
+	for (i = 0; i < ARES_LOW_SLOTS; i++) {
+		if (!ares_low_allocs[i].used) {
+			ares_low_allocs[i].va = va;
+			ares_low_allocs[i].size = size;
+			ares_low_allocs[i].pa = pa;
+			ares_low_allocs[i].used = true;
+			ares_low_allocs[i].fixed = true;
+			return;
+		}
+	}
+	DDPPR_ERR("ares: no free low-alloc slot for %zu bytes\n", size);
+}
 
 /*
  * ares: the low-memory model (GFP_DMA32 / 15 MiB pool / bootloader framebuffer
@@ -302,6 +328,16 @@ static size_t ares_pool_size = ARES_POOL_SIZE;
 static void *ares_pool_va;
 static size_t ares_pool_used;
 static bool ares_pool_parsed;
+
+/* ares: pool slices, so a released scanout buffer can be handed out again */
+struct ares_pool_slice {
+	void *va;
+	dma_addr_t pa;
+	size_t size;
+	bool used;
+};
+#define ARES_POOL_SLICES 16
+static struct ares_pool_slice ares_pool_slices[ARES_POOL_SLICES];
 
 /*
  * ares: the scanout budget is declared in the base DTB, not in the driver:
@@ -362,6 +398,20 @@ static void ares_buf_register(dma_addr_t addr, void *va, size_t size)
 			ares_bufs[i].va = va;
 			ares_bufs[i].size = size;
 			return;
+		}
+	}
+}
+
+static void ares_buf_unregister(dma_addr_t addr)
+{
+	int i;
+
+	for (i = 0; i < 24; i++) {
+		if (ares_bufs[i].used && ares_bufs[i].addr == addr) {
+			ares_bufs[i].used = false;
+			ares_bufs[i].va = NULL;
+			ares_bufs[i].size = 0;
+			break;
 		}
 	}
 }
@@ -472,6 +522,9 @@ static void *ares_fb_alloc(struct drm_device *dev, size_t size, dma_addr_t *pa)
 
 static void *ares_pool_alloc(size_t size, dma_addr_t *pa)
 {
+	int i;
+	void *va;
+
 	ares_pool_parse_dt();
 
 	if (!ares_pool_va) {
@@ -490,17 +543,47 @@ static void *ares_pool_alloc(size_t size, dma_addr_t *pa)
 			  size);
 		return NULL;
 	}
+
+	/* hand out a released slice of the same size first (ping-pong clients) */
+	for (i = 0; i < ARES_POOL_SLICES; i++) {
+		if (!ares_pool_slices[i].used && ares_pool_slices[i].va &&
+		    ares_pool_slices[i].size == size) {
+			ares_pool_slices[i].used = true;
+			*pa = ares_pool_slices[i].pa;
+			va = ares_pool_slices[i].va;
+			ares_low_register_fixed(va, *pa, size);
+			ares_buf_register(*pa, va, size);
+			memset(va, 0, size);
+			ARES_MARK("ARESDBG gem: pool reuse %zu -> pa=%#llx\n",
+				  size, (unsigned long long)*pa);
+			return va;
+		}
+	}
+
 	if (ares_pool_used + size > ares_pool_size)
 		return NULL;   /* full: fall through to the other allocators */
 
 	*pa = ares_pool_pa + ares_pool_used;
-	ares_buf_register(*pa, (char *)ares_pool_va + (*pa - ares_pool_pa),
-			  size);
+	va = (char *)ares_pool_va + (*pa - ares_pool_pa);
+
+	for (i = 0; i < ARES_POOL_SLICES; i++) {
+		if (!ares_pool_slices[i].va) {
+			ares_pool_slices[i].va = va;
+			ares_pool_slices[i].pa = *pa;
+			ares_pool_slices[i].size = size;
+			ares_pool_slices[i].used = true;
+			break;
+		}
+	}
+	/* pool memory is physical: ares_is_low_mem()/mmap need to see the slice */
+	ares_low_register_fixed(va, *pa, size);
+
+	ares_buf_register(*pa, va, size);
 	ARES_MARK("ARESDBG gem: pool alloc %zu -> pa=%#llx\n", size,
 		  (unsigned long long)*pa);
 	ares_pool_used += size;
-	memset(ares_pool_va + (*pa - ares_pool_pa), 0, size);
-	return (char *)ares_pool_va + (*pa - ares_pool_pa);
+	memset(va, 0, size);
+	return va;
 }
 
 static void *ares_low_alloc(size_t size, dma_addr_t *pa)
@@ -557,6 +640,43 @@ static bool ares_low_free(void *va)
 	return false;
 }
 
+/* ares: give a scanout-pool slice back (and roll the bump pointer back) */
+static bool ares_pool_free(void *va)
+{
+	int i;
+	int again;
+
+	for (i = 0; i < ARES_POOL_SLICES; i++) {
+		if (ares_pool_slices[i].used && ares_pool_slices[i].va == va)
+			break;
+	}
+	if (i == ARES_POOL_SLICES)
+		return false;
+
+	ares_pool_slices[i].used = false;
+	ares_buf_unregister(ares_pool_slices[i].pa);
+
+	do {
+		again = 0;
+		for (i = 0; i < ARES_POOL_SLICES; i++) {
+			if (ares_pool_slices[i].va &&
+			    !ares_pool_slices[i].used &&
+			    ares_pool_slices[i].pa + ares_pool_slices[i].size ==
+				    ares_pool_pa + ares_pool_used) {
+				ares_pool_used -= ares_pool_slices[i].size;
+				ares_pool_slices[i].va = NULL;
+				ares_pool_slices[i].pa = 0;
+				ares_pool_slices[i].size = 0;
+				again = 1;
+				break;
+			}
+		}
+	} while (again);
+
+	return true;
+}
+
+
 struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 					   bool alloc_kmap)
 {
@@ -607,6 +727,7 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 	 * ares: the reserved window is the scanout budget, so take it first -
 	 * both buffers of a double buffering client have to live in it.
 	 */
+	mtk_gem->ares_kind = ARES_GEM_POOL;
 	mtk_gem->cookie = ares_pool_alloc(obj->size, &mtk_gem->dma_addr);
 	if (mtk_gem->cookie) {
 		mtk_gem->size = obj->size;
@@ -615,6 +736,7 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 		return mtk_gem;
 	}
 
+	mtk_gem->ares_kind = ARES_GEM_FB;
 	mtk_gem->cookie = ares_fb_alloc(dev, obj->size, &mtk_gem->dma_addr);
 	if (mtk_gem->cookie) {
 		mtk_gem->size = obj->size;
@@ -626,6 +748,7 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 		return mtk_gem;
 	}
 
+	mtk_gem->ares_kind = ARES_GEM_LOW;
 	mtk_gem->cookie = ares_low_alloc(obj->size, &mtk_gem->dma_addr);
 	if (mtk_gem->cookie) {
 		mtk_gem->size = obj->size;
@@ -651,6 +774,7 @@ struct mtk_drm_gem_obj *mtk_drm_gem_create(struct drm_device *dev, size_t size,
 		mtk_gem_dma_alloc(priv->dma_dev, obj->size, &mtk_gem->dma_addr,
 				GFP_KERNEL, mtk_gem->dma_attrs, __func__,
 				__LINE__);
+	mtk_gem->ares_kind = ARES_GEM_DMA;
 	if (!mtk_gem->cookie) {
 		DDPPR_ERR("failed to allocate %zx byte dma buffer", obj->size);
 		ret = -ENOMEM;
@@ -688,13 +812,47 @@ void mtk_drm_gem_free_object(struct drm_gem_object *obj)
 	struct mtk_drm_gem_obj *mtk_gem = to_mtk_gem_obj(obj);
 	struct mtk_drm_private *priv = obj->dev->dev_private;
 
-	if (mtk_gem->sg)
+	if (mtk_gem->sg) {
 		drm_prime_gem_destroy(obj, mtk_gem->sg);
-	else if (!mtk_gem->sec) {
-		if (!ares_low_free(mtk_gem->cookie))
-			mtk_gem_dma_free(priv->dma_dev, obj->size,
-				       mtk_gem->cookie, mtk_gem->dma_addr,
-				       mtk_gem->dma_attrs, __func__, __LINE__);
+	} else if (!mtk_gem->sec) {
+		/*
+		 * ares: release through the allocator that produced @cookie.
+		 * Only the 4.19 dma_alloc_attrs() path owns a coherent area.
+		 * Handing a scanout-pool (memremap'd) or a carve-out buffer to
+		 * dma_free_attrs() made __iommu_dma_free() unmap and free pages
+		 * it never allocated - "trying to free invalid coherent area"
+		 * plus "BUG: Bad page state" - which corrupted the scanout
+		 * memory and showed up as panel flicker / OVL underrun.
+		 */
+		switch (mtk_gem->ares_kind) {
+		case ARES_GEM_POOL:
+			/*
+			 * the pool slice is also registered as a fixed low
+			 * slice so mmap()/ares_is_low_mem() can find it;
+			 * drop that bookkeeping too
+			 */
+			ares_pool_free(mtk_gem->cookie);
+			ares_low_free(mtk_gem->cookie);
+			break;
+		case ARES_GEM_FB:
+			/* carve-out of the bootloader framebuffer: mark the
+			 * slot free, never free its pages
+			 */
+			ares_low_free(mtk_gem->cookie);
+			break;
+		case ARES_GEM_LOW:
+			ares_low_free(mtk_gem->cookie);
+			break;
+		case ARES_GEM_DMA:
+		default:
+			if (mtk_gem->cookie)
+				mtk_gem_dma_free(priv->dma_dev, obj->size,
+						 mtk_gem->cookie,
+						 mtk_gem->dma_addr,
+						 mtk_gem->dma_attrs,
+						 __func__, __LINE__);
+			break;
+		}
 	}
 
 #if defined(CONFIG_MTK_IOMMU_V2)

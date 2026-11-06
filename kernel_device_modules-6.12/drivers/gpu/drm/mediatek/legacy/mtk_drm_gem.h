@@ -43,6 +43,8 @@ struct mtk_drm_gem_obj {
 	bool sec;
 	bool is_dumb;
 	int sec_id;
+	/* ares: which allocator produced @cookie (ARES_GEM_* in mtk_drm_gem.c) */
+	unsigned int ares_kind;
 };
 
 #define to_mtk_gem_obj(x) container_of(x, struct mtk_drm_gem_obj, base)
