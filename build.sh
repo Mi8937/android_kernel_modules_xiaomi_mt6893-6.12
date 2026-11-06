@@ -201,13 +201,13 @@ M="${M:-$SCRIPT_DIR/kernel_device_modules-6.12}"
 OUT="${OUT:-$SCRIPT_DIR/out}"
 
 # non-GKI device tree: TIK5's unpacked boot/ and vendor/ working dirs
-DEVICE="${DEVICE:-/data/DNA/NA_ares_6.12}"
+DEVICE="${DEVICE:-/mnt/f/rom/TIK5/k40g}"
 BOOT_DIR="${BOOT_DIR:-$DEVICE/boot}"          # boot.img unpacked by TIK5
 RAMDISK_CPIO="${RAMDISK_CPIO:-$BOOT_DIR/ramdisk.cpio}"
 VENDOR_MODULE_DIR="${VENDOR_MODULE_DIR:-$DEVICE/vendor/lib/modules}"
 VENDOR_INIT_DIR="${VENDOR_INIT_DIR:-$DEVICE/vendor/etc/init}"
 
-LLVM_PREFIX="${LLVM_PREFIX:-/root/deepseek/aosp-clang}"   # AOSP clang (build.config.constants)
+LLVM_PREFIX="${LLVM_PREFIX:-/root/aosp-clang}"   # AOSP clang (build.config.constants)
 JOBS="${JOBS:-$(nproc)}"
 KVER="${KVER:-6.12}"                             # major.minor of the K tree
 CONSOLE_APPEND="${CONSOLE_APPEND:-}"             # e.g. console=ttyMT0,921600n1
@@ -420,7 +420,7 @@ locate_kernel() {
     local candidates=()
     [ -n "${K:-}" ] && candidates+=("$K")
     candidates+=(
-        "/root/deepseek/kernel_common_6.12"   # ares K tree
+        "/root/mt6893_mainline/android_kernel_xiaomi_mt6893"   # ares K tree
         "$SCRIPT_DIR/android_kernel_xiaomi_mt6893"
         "$SCRIPT_DIR/../android_kernel_xiaomi_mt6893"
         "$SCRIPT_DIR/../../android_kernel_xiaomi_mt6893"
