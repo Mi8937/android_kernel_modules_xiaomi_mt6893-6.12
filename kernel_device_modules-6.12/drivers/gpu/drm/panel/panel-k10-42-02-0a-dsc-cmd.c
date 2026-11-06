@@ -1385,7 +1385,7 @@ static const struct drm_display_mode default_mode = {
 	.vtotal = 2400 + 20 + 2 + 8,
 };
 
-static const struct drm_display_mode performance_mode = {
+static const struct drm_display_mode performance_mode __maybe_unused = {
 	.clock = 327060,
 	.hdisplay = 1080,
 	.hsync_start = 1080 + 40,
@@ -3320,18 +3320,30 @@ static int lcm_get_modes(struct drm_panel *panel, struct drm_connector *connecto
 	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
 	drm_mode_probed_add(connector, mode);
 
-	mode2 = drm_mode_duplicate(connector->dev, &performance_mode);
-	if (!mode2) {
-		dev_err(connector->dev->dev, "failed to add mode %ux%ux@%u\n",
-			performance_mode.hdisplay,
-			performance_mode.vdisplay,
-			drm_mode_vrefresh(&performance_mode));
-		return -ENOMEM;
-	}
-
-	drm_mode_set_name(mode2);
-	mode2->type = DRM_MODE_TYPE_DRIVER;
-	drm_mode_probed_add(connector, mode2);
+	/*
+	 * ares: do NOT advertise the 120 Hz mode.
+	 *
+	 * The panel init sequence this driver sends configures the panel for
+	 * "MIPI Speed = 488Mbps @osc 127.9525Mhz" (reg 0xF0/0xC3) and 60 Hz
+	 * (reg 0x2F = 0x01).  Advertising performance_mode makes SurfaceFlinger
+	 * select mode 1, mtk_panel_ext_param_set() then returns
+	 * ext_params_120hz with .data_rate = 820, and the DSI PLL is programmed
+	 * to 820 Mbps while the panel still expects 488:
+	 *
+	 *   4.19 (working):  mipi_tx0_pll = 488000000
+	 *   6.12 (garbled):  mipi_tx0_pll = 820000000
+	 *
+	 * The panel cannot lock to that rate, so every pixel is mis-sampled
+	 * (the streaky noise on screen) and the link intermittently loses sync
+	 * (the black flashes).  The DDP reports it as "abnormal SOF!" plus
+	 * matching "frame underflow!" counters.
+	 *
+	 * Keep a single 60 Hz mode until the 120 Hz panel re-configuration
+	 * (fps switch commands and the matching ext_params_120hz DSC setup) is
+	 * verified to work, so the link rate always matches the panel.
+	 */
+	mode2 = NULL;
+	(void)mode2;
 
 	connector->display_info.width_mm = 71;
 	connector->display_info.height_mm = 153;
