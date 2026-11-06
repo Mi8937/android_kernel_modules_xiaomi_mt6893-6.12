@@ -8,6 +8,7 @@
 #include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/err.h>
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/init.h>
@@ -60,7 +61,15 @@ static struct mmc_host *mtk_mmc_host[] = {NULL};
 
 /* #define __RPMB_MTK_DEBUG_MSG */
 /* #define __RPMB_MTK_DEBUG_HMAC_VERIFY */
-#define __RPMB_KERNEL_NL_SUPPORT
+/*
+ * Do not route RPMB through generic netlink.  __RPMB_KERNEL_NL_SUPPORT hands
+ * every request to a userspace "rpmb_genl" proxy that only exists in the
+ * Android vendor image; recovery has no such proxy, so every request fails
+ * with "rpmb genl not ready" and keymaster cannot read the write counter.
+ * Issue the RPMB commands straight through the UFS driver instead, which is
+ * what recovery needs.
+ */
+/* #define __RPMB_KERNEL_NL_SUPPORT */
 #define __RPMB_IOCTL_SUPPORT
 
 /* TEE usage */
@@ -143,13 +152,64 @@ static struct nl_rpmb_send_req nl_rpmb_req;
 #define MAX_RPMB_TRANSFER_BLK (1U)
 #endif
 
+/*
+ * Largest SOTER frame buffer handed over by userspace.  tee-supplicant reads
+ * and writes RPMB in batches (16 KiB = 32 frames at a time), so the buffer has
+ * to hold more than one frame; the vendor driver uses the same 24 KiB ceiling.
+ */
+#ifndef RPMB_DATA_BUFF_SIZE
+#define RPMB_DATA_BUFF_SIZE (1024 * 24)
+#endif
+
 #define RPMB_NAME "rpmb"
 
+/*
+ * Which TEE userspace talks to.  Set from androidboot.tee_type= on the kernel
+ * command line ("1" == Microtrust/mitee) and defaults to mitee, matching the
+ * vendor behaviour.  Only influences the RPMB_IOCTL_SOTER_GET_CNT reply
+ * shape: mitee expects a whole frame back, the older path a bare u32.
+ */
+static bool use_mitee = true;
+
+/*
+ * -1: follow androidboot.tee_type from the device tree
+ *  0: always use the older bare-u32 GET_CNT reply
+ *  1: always use the Microtrust frame reply
+ * Writable at /sys/module/rpmb_mtk/parameters/use_mitee and readable back, so
+ * the decision made at probe time can be checked from userspace.
+ */
+static int use_mitee_override = -1;
+module_param_named(use_mitee, use_mitee_override, int, 0644);
+MODULE_PARM_DESC(use_mitee,
+		 "RPMB SOTER reply shape: -1 follow device tree, 0 bare u32, 1 mitee frame");
+
+/* read-only view of the path that rpmb_init() actually selected */
+module_param_named(use_mitee_now, use_mitee, bool, 0444);
+MODULE_PARM_DESC(use_mitee_now, "effective RPMB SOTER reply shape (read-only)");
+
+/*
+ * ioctl numbers of the RPMB character device.
+ *
+ * The SOTER_* values are the ABI tee-supplicant (the Microtrust userspace
+ * stack) speaks, so they have to match the vendor ABI exactly:
+ * 5 = write frame, 6 = read frame, 7 = write counter, 8 = max write size,
+ * 9 = program key.
+ *
+ * PROGRAM_KEY_REGION3 is a MediaTek extension that used to hold number 5 and
+ * therefore silently swallowed SOTER_WRITE_DATA: every RPMB write coming from
+ * tee-supplicant was taken for "program the region 3 key" and ended up in an
+ * SMC call into the TEE.  It moves to 10, which no SOTER caller uses.
+ */
 enum ufs_ioctl {
 	RPMB_IOCTL_PROGRAM_KEY_REGION0 = 1,
 	RPMB_IOCTL_WRITE_DATA = 3,
 	RPMB_IOCTL_READ_DATA = 4,
-	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 5,
+	RPMB_IOCTL_SOTER_WRITE_DATA = 5,
+	RPMB_IOCTL_SOTER_READ_DATA = 6,
+	RPMB_IOCTL_SOTER_GET_CNT = 7,
+	RPMB_IOCTL_SOTER_GET_WR_SIZE = 8,
+	RPMB_IOCTL_SOTER_SET_KEY = 9,
+	RPMB_IOCTL_PROGRAM_KEY_REGION3 = 10,
 };
 
 enum rpmb_region {
@@ -241,6 +301,7 @@ enum {
 #define DBG_EVT_ALL  (0xffffffffU)
 
 static u32 dbg_evt = (DBG_EVT_INFO | DBG_EVT_WRN | DBG_EVT_ERR);
+module_param(dbg_evt, uint, 0644);
 #define DBG_EVT_MASK (dbg_evt)
 
 #define MSG(evt, fmt, args...) \
@@ -1815,10 +1876,6 @@ int rpmb_req_ioctl_set_key(struct mmc_card *card, u8 *key)
 	struct emmc_rpmb_req rpmb_req;
 	struct s_rpmb *rpmb_frame;
 	int ret;
-	u8 user_key;
-
-	if (get_user(user_key, key))
-		return -EFAULT;
 
 	MSG(INFO, "%s start!!!\n", __func__);
 
@@ -2695,19 +2752,103 @@ static int rpmb_get_key(enum ufs_key_type type, u8 *key)
 	return 0;
 }
 
+/*
+ * Microtrust ("SOTER") frame ABI shared by the UFS and eMMC ioctl paths:
+ * userspace hands over a 4-byte little-endian length followed by that many
+ * bytes of a complete RPMB frame, and gets the response frame written back in
+ * place once the request has been issued.
+ *
+ * The frame is kept in a heap buffer: it is handed to the RPMB engine as the
+ * source (and destination) of a DMA transfer, so it cannot live on the stack.
+ *
+ * The buffer keeps the ABI layout, i.e. the 4-byte length field followed by
+ * the frame itself, so the frame starts at "buf + sizeof(u32)".  It is one
+ * u32 larger than a batch, as tee-supplicant transfers up to 16 KiB at a time.
+ */
+static u8 *rpmb_soter_get_frame(void __user *arg, u32 *frame_len)
+{
+	u32 size = 0;
+	u8 *frame;
+
+	if (copy_from_user(&size, arg, sizeof(size)))
+		return ERR_PTR(-EFAULT);
+
+	if (size == 0 || size > RPMB_DATA_BUFF_SIZE) {
+		MSG(ERR, "%s: invalid frame length %u (max %u)\n", __func__,
+		    size, (unsigned int)RPMB_DATA_BUFF_SIZE);
+		return ERR_PTR(-EINVAL);
+	}
+
+	frame = kzalloc(size + sizeof(u32), GFP_KERNEL);
+	if (!frame)
+		return ERR_PTR(-ENOMEM);
+
+	if (copy_from_user(frame, arg, 4 + size)) {
+		kfree(frame);
+		return ERR_PTR(-EFAULT);
+	}
+
+	*frame_len = size;
+
+	return frame;
+}
+
+static int rpmb_soter_put_frame(void __user *arg, const u8 *frame, u32 frame_len)
+{
+	if (copy_to_user(arg, frame, 4 + frame_len))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int rpmb_soter_put_wc(void __user *arg, u32 wc)
+{
+	if (copy_to_user(arg, &wc, sizeof(wc)))
+		return -EFAULT;
+
+	return 0;
+}
+
 static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
 	unsigned long n;
 	u8 key[RPMB_KEY_LEN];
+	u8 *frame;
+	u32 frame_len = 0;
+	struct rpmb_data data;
 	struct rpmb_ioc_param param;
 	struct rpmb_dev *rawdev_ufs_rpmb;
 	struct ufs_hba *hba;
 	struct ufs_mtk_host *host;
 
 	rawdev_ufs_rpmb = ufs_mtk_rpmb_get_raw_dev();
+	if (!rawdev_ufs_rpmb) {
+		/*
+		 * ufs-mediatek publishes the RPMB device asynchronously from
+		 * ufs_mtk_rpmb_add(); tee-supplicant can open /dev/rpmb0
+		 * before that has run (and on a board without an RPMB LUN it
+		 * never runs).  Dereferencing the NULL rpmb_dev here was a
+		 * kernel NULL pointer dereference at offset 0x90
+		 * (rpmb_dev->dev.parent) that panicked recovery a few seconds
+		 * into the boot, every time tee-supplicant got started.
+		 */
+		MSG(ERR, "%s: UFS RPMB device is not available\n", __func__);
+		return -ENODEV;
+	}
+
 	hba = dev_get_drvdata(rawdev_ufs_rpmb->dev.parent);
+	if (!hba) {
+		MSG(ERR, "%s: UFS host is not available\n", __func__);
+		return -ENODEV;
+	}
+
 	host = ufshcd_get_variant(hba);
+	if (!host) {
+		MSG(ERR, "%s: UFS MediaTek host data is not available\n",
+		    __func__);
+		return -ENODEV;
+	}
 
 	n = copy_from_user(&param, (void *)arg, sizeof(param));
 
@@ -2715,13 +2856,228 @@ static long rpmb_ioctl_ufs(struct file *pfile, unsigned int cmd, unsigned long a
 		MSG(ERR, "%s, copy from user failed: %x\n", __func__, err);
 		return -EFAULT;
 	}
+	{
+		u32 pfx = 0;
+
+		if (!copy_from_user(&pfx, (void *)arg, sizeof(pfx)))
+			pr_notice("[rpmb] %s: cmd=%u arg_prefix=%u data_len=%u\n",
+				  __func__, cmd, pfx, param.data_len);
+	}
 	MSG(DBG_INFO, "%s: cmd=%d", __func__, cmd);
 
 	switch (cmd) {
 	case RPMB_IOCTL_PROGRAM_KEY_REGION0:
-		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_PROGRAM_KEY not support\n",
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_PROGRAM_KEY_REGION0\n",
 		    __func__);
 
+		if (!param.keybytes) {
+			err = -EINVAL;
+			break;
+		}
+
+		n = copy_from_user(key, param.keybytes, RPMB_KEY_LEN);
+		if (n != 0UL) {
+			MSG(ERR, "%s, copy key from user failed: %lx\n",
+			    __func__, n);
+			err = -EFAULT;
+			break;
+		}
+
+		err = _rpmb_req_program_key(RPMB_REGION0, key);
+		if (err)
+			MSG(ERR, "%s, program RPMB key region0 failed(%d)\n",
+			    __func__, err);
+
+		/* Clean sensitive key data */
+		memset(key, 0, sizeof(key));
+		break;
+	case RPMB_IOCTL_SOTER_GET_CNT:
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_SOTER_GET_CNT\n", __func__);
+
+		if (use_mitee) {
+			/*
+			 * Microtrust expects the whole response frame back: it
+			 * carries the nonce/hmac and the write counter that the
+			 * TEE checks before a later write.
+			 */
+			frame = rpmb_soter_get_frame((void __user *)arg,
+						     &frame_len);
+			if (IS_ERR(frame)) {
+				err = PTR_ERR(frame);
+				break;
+			}
+
+			/* the frame starts behind the 4-byte length field */
+			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, NULL,
+						  frame + sizeof(u32));
+			if (err)
+				MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+				    __func__, err);
+			else
+				err = rpmb_soter_put_frame((void __user *)arg,
+							   frame, frame_len);
+
+			kfree(frame);
+		} else {
+			u32 wc = 0;
+
+			err = rpmb_req_get_wc_ufs(RPMB_REGION0, NULL, &wc, NULL);
+			if (err)
+				MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+				    __func__, err);
+			else
+				err = rpmb_soter_put_wc((void __user *)arg, wc);
+		}
+		break;
+
+	/*
+	 * Microtrust frame based read/write, used by tee-supplicant.
+	 *
+	 * The caller hands over a 4-byte little-endian frame length followed by
+	 * whole RPMB frames (one or more 512-byte frames) and expects the
+	 * response frame written back in place - the TEE checks the write
+	 * counter it carries before issuing a later write.
+	 */
+	case RPMB_IOCTL_SOTER_WRITE_DATA:
+	case RPMB_IOCTL_SOTER_READ_DATA: {
+		struct rpmb_data sdata;
+		u16 blk_cnt;
+
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			err = PTR_ERR(frame);
+			break;
+		}
+
+		if (!frame_len || (frame_len % RPMB_SZ_FRAME)) {
+			MSG(ERR, "%s: invalid SOTER frame length %u\n",
+			    __func__, frame_len);
+			kfree(frame);
+			err = -EINVAL;
+			break;
+		}
+
+		blk_cnt = (u16)(frame_len / RPMB_SZ_FRAME);
+		memset(&sdata, 0, sizeof(sdata));
+		/* the frame starts behind the 4-byte length field */
+		sdata.icmd.frames = (struct rpmb_frame *)(frame + sizeof(u32));
+
+		if (cmd == RPMB_IOCTL_SOTER_READ_DATA) {
+			sdata.req_type = RPMB_READ_DATA;
+			/* UFS wants the host to fill in block count itself */
+			sdata.icmd.frames->block_count = cpu_to_be16(blk_cnt);
+			sdata.icmd.nframes = 1;
+			sdata.ocmd.frames = sdata.icmd.frames;
+			sdata.ocmd.nframes = blk_cnt;
+
+			err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &sdata,
+					       RPMB_REGION0);
+		} else {
+			sdata.req_type = RPMB_WRITE_DATA;
+			sdata.icmd.nframes = blk_cnt;
+			sdata.ocmd.frames = rpmb_alloc_frames(1);
+			if (!sdata.ocmd.frames) {
+				kfree(frame);
+				err = RPMB_ALLOC_ERROR;
+				break;
+			}
+			sdata.ocmd.nframes = 1;
+
+			err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &sdata,
+					       RPMB_REGION0);
+
+			/* TEE checks the write counter of the first frame */
+			memcpy(frame + sizeof(u32), sdata.ocmd.frames,
+			       RPMB_SZ_FRAME);
+			if (sdata.ocmd.frames->result)
+				err = RPMB_RESULT_ERROR;
+
+			kfree(sdata.ocmd.frames);
+		}
+
+		if (err) {
+			MSG(ERR, "%s: SOTER %s failed (%d)\n", __func__,
+			    cmd == RPMB_IOCTL_SOTER_READ_DATA ? "read" : "write",
+			    err);
+		} else {
+			err = rpmb_soter_put_frame((void __user *)arg, frame,
+						   frame_len);
+		}
+
+		kfree(frame);
+		break;
+	}
+
+	case RPMB_IOCTL_SOTER_GET_WR_SIZE: {
+		u32 rw_size;
+
+		if (!rawdev_ufs_rpmb->ops) {
+			MSG(ERR, "%s: rpmb device has no ops\n", __func__);
+			err = -EOPNOTSUPP;
+			break;
+		}
+
+		rw_size = rawdev_ufs_rpmb->ops->reliable_wr_cnt;
+		if (copy_to_user((void __user *)arg, &rw_size, sizeof(rw_size)))
+			err = -EFAULT;
+		break;
+	}
+
+	case RPMB_IOCTL_SOTER_SET_KEY:
+		/*
+		 * Microtrust ABI: the caller passes a 4-byte little-endian frame
+		 * length followed by a whole RPMB frame, and expects the response
+		 * frame (with the write counter) copied back so that the TEE can
+		 * check it.  The frame content stays under caller control.
+		 */
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			err = PTR_ERR(frame);
+			break;
+		}
+
+		if (!frame_len || (frame_len % RPMB_SZ_FRAME)) {
+			MSG(ERR, "%s: invalid SOTER frame length %u\n",
+			    __func__, frame_len);
+			kfree(frame);
+			err = -EINVAL;
+			break;
+		}
+
+		data.ocmd.frames = rpmb_alloc_frames(1);
+		if (data.ocmd.frames == NULL) {
+			err = RPMB_ALLOC_ERROR;
+			kfree(frame);
+			break;
+		}
+
+		data.ocmd.nframes = 1;
+		data.req_type = RPMB_PROGRAM_KEY;
+		data.icmd.nframes = 1;
+		/* the frame starts behind the 4-byte length field */
+		data.icmd.frames = (struct rpmb_frame *)(frame + sizeof(u32));
+
+		err = rpmb_mtk_cmd_req(rawdev_ufs_rpmb, &data, RPMB_REGION0);
+		if (err)
+			MSG(ERR, "%s: rpmb_cmd_req IO error, ret %d (0x%x)\n",
+			    __func__, err, err);
+
+		/* TEE checks the write counter in the first frame */
+		memcpy(frame + sizeof(u32), data.ocmd.frames, RPMB_SZ_FRAME);
+
+		if (data.ocmd.frames->result) {
+			MSG(ERR, "%s, result error!!! (%x)\n", __func__,
+			    cpu_to_be16(data.ocmd.frames->result));
+			err = RPMB_RESULT_ERROR;
+		}
+
+		kfree(data.ocmd.frames);
+
+		if (!err)
+			err = rpmb_soter_put_frame((void __user *)arg, frame,
+						   frame_len);
+
+		kfree(frame);
 		break;
 	case RPMB_IOCTL_READ_DATA:
 		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_READ_DATA!!!!\n", __func__);
@@ -2795,6 +3151,10 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 	int ret = 0;
 	struct rpmb_ioc_param param;
 	unsigned char *ukey, *udata;
+	u8 *frame;
+	u32 frame_len = 0;
+	u32 wc = 0;
+	struct emmc_rpmb_req rpmb_req;
 	int err = 0;
 
 	if (!mmc || !mmc->card)
@@ -2863,6 +3223,59 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 
 		ret = rpmb_req_ioctl_set_key(card, param.keybytes);
 
+		break;
+
+	case RPMB_IOCTL_SOTER_GET_CNT:
+		MSG(DBG_INFO, "%s, cmd = RPMB_IOCTL_SOTER_GET_CNT\n", __func__);
+
+		ret = rpmb_req_get_wc_emmc(card, NULL, &wc);
+		if (ret) {
+			MSG(ERR, "%s, get rpmb write counter failed (%x)\n",
+			    __func__, ret);
+			goto end;
+		}
+
+		ret = rpmb_soter_put_wc((void __user *)arg, wc);
+		if (ret)
+			goto end;
+
+		break;
+
+	case RPMB_IOCTL_SOTER_SET_KEY:
+		/*
+		 * Microtrust ABI, see rpmb_ioctl_ufs(): whole frame in, response
+		 * frame (write counter) out.
+		 */
+		frame = rpmb_soter_get_frame((void __user *)arg, &frame_len);
+		if (IS_ERR(frame)) {
+			ret = PTR_ERR(frame);
+			goto end;
+		}
+
+		rpmb_req.type = RPMB_PROGRAM_KEY;
+		rpmb_req.blk_cnt = 1;
+		rpmb_req.data_frame = frame;
+
+		ret = emmc_rpmb_req_handle(card, &rpmb_req);
+		if (ret) {
+			MSG(ERR, "%s, emmc_rpmb_req_handle IO error!!!(%x)\n",
+			    __func__, ret);
+			kfree(frame);
+			goto end;
+		}
+
+		/* the response frame is written back in place by the request */
+		if (((struct s_rpmb *)frame)->result) {
+			MSG(ERR, "%s, result error!!! (%x)\n", __func__,
+			    be16_to_cpu(((struct s_rpmb *)frame)->result));
+			ret = RPMB_RESULT_ERROR;
+			kfree(frame);
+			goto end;
+		}
+
+		ret = rpmb_soter_put_frame((void __user *)arg, frame, frame_len);
+
+		kfree(frame);
 		break;
 
 	case RPMB_IOCTL_READ_DATA:
@@ -3167,6 +3580,50 @@ static int dt_get_boot_type(void)
 }
 
 #define RPMB_DEV  MKDEV(MAJOR(dev), 0U)
+/*
+ * Decide which TEE told us to talk RPMB: androidboot.tee_type=1 means
+ * Microtrust/mitee, anything else the older bare-u32 path.
+ *
+ * The vendor kernel parsed this out of saved_command_line.  This kernel does
+ * not export that symbol (importing the module then fails with "Unknown symbol
+ * saved_command_line"), but the bootloader command line is also published as
+ * /chosen/bootargs in the device tree, and the of_* helpers are exported.
+ *
+ * Absent parameter means mitee, which is the vendor default.
+ */
+static bool rpmb_tee_type_is_mitee(void)
+{
+	struct device_node *chosen;
+	const char *bootargs, *p;
+	bool mitee = true;
+
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen) {
+		MSG(INFO, "%s: no /chosen node, assuming mitee\n", __func__);
+		return mitee;
+	}
+
+	bootargs = of_get_property(chosen, "bootargs", NULL);
+	if (!bootargs) {
+		MSG(INFO, "%s: /chosen has no bootargs, assuming mitee\n",
+		    __func__);
+	} else {
+		p = strstr(bootargs, "androidboot.tee_type=");
+		if (!p) {
+			MSG(INFO, "%s: androidboot.tee_type absent, assuming mitee\n",
+			    __func__);
+		} else {
+			p += strlen("androidboot.tee_type=");
+			mitee = (*p == '1');
+			MSG(INFO, "%s: found androidboot.tee_type=%c -> use_mitee=%d\n",
+			    __func__, *p, mitee);
+		}
+	}
+
+	of_node_put(chosen);
+	return mitee;
+}
+
 static int __init rpmb_init(void)
 {
 	int alloc_ret;
@@ -3182,6 +3639,20 @@ static int __init rpmb_init(void)
 #endif
 
 	MSG(INFO, "%s start\n", __func__);
+
+	/*
+	 * Pick the RPMB reply shape for RPMB_IOCTL_SOTER_GET_CNT: an explicit
+	 * use_mitee= override wins, otherwise follow the bootloader's
+	 * androidboot.tee_type read out of /chosen/bootargs.
+	 */
+	if (use_mitee_override >= 0) {
+		use_mitee = !!use_mitee_override;
+		MSG(INFO, "%s: use_mitee forced to %d by the module parameter\n",
+		    __func__, use_mitee);
+	} else {
+		use_mitee = rpmb_tee_type_is_mitee();
+	}
+	MSG(INFO, "%s, use_mitee is %d\n", __func__, use_mitee);
 
 	alloc_ret = alloc_chrdev_region(&dev, 0, 1, RPMB_NAME);
 
