@@ -2642,24 +2642,14 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 	unsigned int scn_decision_flag = 0;
 	int crtc_num, crtc_mask;
 	int disp_idx;
-	struct drm_mtk_layering_info kinfo;
-	struct drm_mtk_layering_info *info = disp_info_user;
-
 	/*
-	 * ares: @disp_info_user is a USER pointer.  check_disp_info(),
-	 * set_disp_info() and get_crtc_num() read its fields directly, and on
-	 * arm64 with PAN that is "Unable to handle kernel access to user memory
-	 * outside uaccess routines" - an Oops in the atomic commit thread about
-	 * 22 s into boot, which is what kept the panel re-initialising.
-	 * Copy the descriptor into kernel memory once and work on that; the
-	 * layer_config arrays are still fetched with copy_from_user() below and
-	 * the results still go back through copy_to_user().
+	 * ares: @disp_info_user is NOT a user pointer.  drm_ioctl() already
+	 * copied the userspace argument into a kernel buffer sized from the
+	 * ioctl's _IOC_SIZE(cmd), and mtk_layering_rule_ioctl() converted that
+	 * 4.19-ABI buffer into this internal structure.  Work on it in place;
+	 * only the layer_config arrays travel through uaccess.
 	 */
-	if (!debug_mode) {
-		if (copy_from_user(&kinfo, disp_info_user, sizeof(kinfo)))
-			return -EFAULT;
-		info = &kinfo;
-	}
+	struct drm_mtk_layering_info *info = disp_info_user;
 
 	DRM_MMP_EVENT_START(layering, (unsigned long)disp_info_user,
 			(unsigned long)dev);
@@ -3260,15 +3250,80 @@ static int gen_hrt_pattern(struct drm_device *dev)
 #endif
 
 /**** UT Program end ****/
+/*
+ * ares: the shipped vendor HWC is built against the 4.19 UAPI, where
+ * CONFIG_DRM_MEDIATEK_LEGACY=y means LYE_CRTC = 3, no disp_idx/disp_list and
+ * none of the 6.12 tail fields, and drm_mtk_layer_config has no
+ * buffer_alloc_id.  drm_ioctl() sizes its buffer from _IOC_SIZE(cmd), i.e.
+ * exactly that 4.19 layout, so the handler has to convert instead of casting:
+ * casting the bigger 6.12 struct read past the buffer, handed HRT garbage and
+ * the vendor HWC aborted in setupHwcLayers() (NULL DispatcherJob layer array),
+ * re-initialising the panel in a loop.
+ */
+#define ARES_LAYER_419_CRTC 3
+
+struct drm_mtk_layer_config_419 {
+	__u32 ovl_id;
+	__u32 src_fmt;
+	int dataspace;
+	__u32 dst_offset_x, dst_offset_y;
+	__u32 dst_width, dst_height;
+	int ext_sel_layer;
+	__u32 src_offset_x, src_offset_y;
+	__u32 src_width, src_height;
+	__u32 layer_caps;
+	__u32 clip;
+	__u8 compress;
+	__u8 secure;
+};
+
+struct drm_mtk_layering_info_419 {
+	struct drm_mtk_layer_config_419 *input_config[ARES_LAYER_419_CRTC];
+	int disp_mode[ARES_LAYER_419_CRTC];
+	int disp_mode_idx[ARES_LAYER_419_CRTC];
+	int layer_num[ARES_LAYER_419_CRTC];
+	int gles_head[ARES_LAYER_419_CRTC];
+	int gles_tail[ARES_LAYER_419_CRTC];
+	int hrt_num;
+	int res_idx;
+	__u32 hrt_weight;
+	__u32 hrt_idx;
+	struct mml_frame_info *mml_cfg[ARES_LAYER_419_CRTC];
+};
+
 int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 			    struct drm_file *file_priv)
 {
-	struct drm_mtk_layering_info *disp_info_user = data;
-	int ret;
+	struct drm_mtk_layering_info_419 *u = data;
+	struct drm_mtk_layering_info info;
+	int i, ret;
 
-	ret = layering_rule_start(disp_info_user, 0, dev);
+	memset(&info, 0, sizeof(info));
+	for (i = 0; i < ARES_LAYER_419_CRTC; i++) {
+		info.input_config[i] = (struct drm_mtk_layer_config *)
+			u->input_config[i];
+		info.disp_mode[i] = u->disp_mode[i];
+		info.disp_mode_idx[i] = u->disp_mode_idx[i];
+		info.layer_num[i] = u->layer_num[i];
+		info.gles_head[i] = u->gles_head[i];
+		info.gles_tail[i] = u->gles_tail[i];
+	}
+	info.hrt_num = u->hrt_num;
+	info.res_idx = u->res_idx;
+	info.hrt_weight = u->hrt_weight;
+	info.hrt_idx = u->hrt_idx;
+
+	ret = layering_rule_start(&info, 0, dev);
 	if (ret < 0)
 		DDPPR_ERR("layering_rule_start error:%d\n", ret);
+
+	for (i = 0; i < ARES_LAYER_419_CRTC; i++) {
+		u->gles_head[i] = info.gles_head[i];
+		u->gles_tail[i] = info.gles_tail[i];
+	}
+	u->hrt_num = info.hrt_num;
+	u->hrt_weight = info.hrt_weight;
+	u->hrt_idx = info.hrt_idx;
 
 	return 0;
 }
@@ -3320,10 +3375,9 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 	data.hrt_weight = data32.hrt_weight;
 	data.hrt_idx = data32.hrt_idx;
 
-	err = drm_ioctl_kernel(file, mtk_layering_rule_ioctl, &data,
-			DRM_UNLOCKED | DRM_AUTH | DRM_RENDER_ALLOW);
-	if (err)
-		return err;
+	err = layering_rule_start(&data, 0, NULL);
+	if (err < 0)
+		err = 0;
 
 	for (i = 0; i < LYE_CRTC; i++) {
 		//data32.input_config[i] = ptr_to_compat(data.input_config[i]);
