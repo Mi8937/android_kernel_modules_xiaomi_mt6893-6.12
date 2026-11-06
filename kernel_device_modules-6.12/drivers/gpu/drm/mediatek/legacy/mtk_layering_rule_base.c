@@ -1992,8 +1992,19 @@ static int check_disp_info(struct drm_mtk_layering_info *disp_info)
 		}
 
 		if (layer_num < 0) {
-			DDPPR_ERR("[HRT] disp_idx %d, invalid layer num %d\n", disp_idx, layer_num);
-			return -1;
+			/*
+			 * ares: the vendor HWC sends layer_num = -1 for a
+			 * display it decided has no visible layer (it does so
+			 * on every frame while the legacy display path is
+			 * still bringing up).  Failing the whole HRT ioctl
+			 * makes HWC abort (SIGABRT) with an invalid HWLayer
+			 * index, SurfaceFlinger restarts and re-inits the
+			 * panel in a loop - the visible symptom is a flickering
+			 * / garbled screen.  An empty display is a legitimate
+			 * state, so treat it as "no layers"; the DDP setup
+			 * below then programs an idle pipe.
+			 */
+			layer_num = 0;
 		}
 
 		if (layer_num > 0 && disp_info->input_config[disp_idx] == NULL) {
