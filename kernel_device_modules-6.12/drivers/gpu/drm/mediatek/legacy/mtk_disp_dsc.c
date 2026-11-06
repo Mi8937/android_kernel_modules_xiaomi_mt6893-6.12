@@ -691,6 +691,7 @@ static void mtk_dsc_config(struct mtk_ddp_comp *comp,
 	struct mtk_panel_dsc_params *dsc_params;
 
 	DDPFUNC();
+	ares_dsc_dbg_comp = comp;
 	ARES_MARK("ARESDBG dsc_enter: comp=%d mtk_crtc=%d panel_ext=%d dsc_en=%d\n",
 		  comp->id, comp->mtk_crtc != NULL,
 		  (comp->mtk_crtc && comp->mtk_crtc->panel_ext) ? 1 : 0,
