@@ -23,9 +23,19 @@
 #include <linux/tee_core.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
+#include <linux/module.h>
 #include "optee_private.h"
 #include "optee_smc.h"
 #include "optee_bench.h"
+
+/*
+ * Trace who takes and who releases tee_mutex.  A task that acquires it and
+ * never releases it leaves the whole TEE subsystem deadlocked, so the pairing
+ * in dmesg is the only way to find the culprit without lock debugging.
+ */
+static bool trace_tee_mutex = true;
+module_param(trace_tee_mutex, bool, 0644);
+MODULE_PARM_DESC(trace_tee_mutex, "Trace tee_mutex acquire/release");
 
 #define DEBUG_CALL 0
 extern struct mutex tee_mutex;
@@ -154,6 +164,8 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 	/* Initialize waiter */
 	optee_cq_wait_init(&optee->call_queue, &w);
 	mutex_lock(&tee_mutex);
+	if (trace_tee_mutex)
+		pr_info("tee_mutex + %d(%s)\n", current->pid, current->comm);
 
 	memcpy(&save_mask_enter, &(current->cpus_mask), sizeof(struct cpumask));
 
@@ -222,6 +234,8 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 	set_cpus_allowed_ptr(current, &save_mask_enter);
 	set_user_nice(current, prev_nice);
 	mutex_unlock(&tee_mutex);
+	if (trace_tee_mutex)
+		pr_info("tee_mutex - %d(%s)\n", current->pid, current->comm);
 
 	return ret;
 }
