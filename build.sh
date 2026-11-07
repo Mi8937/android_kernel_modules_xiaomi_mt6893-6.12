@@ -618,6 +618,19 @@ config() {
     run_step cfg2 body_cfg2
     sed -i "s|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY=\"$M/certs/mtk_signing_key.pem\"|" "$OUT/.config"
 
+    # ares: embed the Mali Valhall WA blob exactly like 4.19 does.
+    # 4.19 sets CONFIG_EXTRA_FIRMWARE="valhall-1691526.wa" (DIR="firmware") and
+    # links the blob into the image, so kbase loads it from the kernel itself.
+    # 6.12 ships CONFIG_EXTRA_FIRMWARE="" and the file is absent from
+    # /vendor/firmware, so request_firmware() returns -ENOENT, kbase refuses to
+    # create a GPU context ("Failed creating base context"), SurfaceFlinger gets
+    # no EGLConfig and aborts every ~5 s - nothing is ever composed and the
+    # panel is left showing garbage.  merge_config.sh -m is add-only, so this
+    # has to be forced after olddefconfig.
+    grep -q '^CONFIG_EXTRA_FIRMWARE_DIR=' "$OUT/.config" || \
+        echo 'CONFIG_EXTRA_FIRMWARE_DIR="firmware"' >> "$OUT/.config"
+    sed -i 's|^CONFIG_EXTRA_FIRMWARE=.*|CONFIG_EXTRA_FIRMWARE="valhall-1691526.wa"|' "$OUT/.config"
+
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert
     if ! grep -q '^CONFIG_ARES_PLATFORM=y' "$OUT/.config"; then
