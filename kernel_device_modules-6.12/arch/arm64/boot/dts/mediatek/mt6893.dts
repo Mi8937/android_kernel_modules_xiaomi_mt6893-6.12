@@ -58,7 +58,7 @@
 		nvmem-cell-names = "efuse_segment_cell";
 	};
 
-	lvts@1100b000 {
+	lvts: lvts@1100b000 {
 		compatible = "mediatek,mt6893-lvts";
 		reg = <0 0x1100b000 0 0x26e200>;
 		interrupts =
@@ -70,6 +70,79 @@
 				 <&infracfg_rst 1>;
 		nvmem-cells = <&lvts_e_data1 &lvts_e_data2>;
 		nvmem-cell-names = "e_data1","e_data2";
+		#thermal-sensor-cells = <1>;
+	};
+
+	/*
+	 * The vendor thermal HAL resolves its sensors by zone name through the
+	 * thermal class (/vendor/etc/thermal_info_config.json asks for mtktscpu,
+	 * mtktsbattery, mtktsAP and mtktsbtsmdpa) and sets each zone's polling
+	 * delay while attaching.  Without these zones the HAL aborts with
+	 * "ThermalHAL could not be initialized properly", never registers
+	 * android.hardware.thermal.IThermal/default, and SystemServer blocks
+	 * forever in AServiceManager_waitForService(), stopping the boot at the
+	 * second splash.
+	 *
+	 * Bind them to the LVTS sensors that already exist on this SoC.  The
+	 * indices are chosen for bring-up; only registration and a readable
+	 * temperature are required here.
+	 */
+	thermal_zones: thermal-zones {
+		mtktscpu {
+			polling-delay = <1000>;
+			polling-delay-passive = <1000>;
+			thermal-sensors = <&lvts 0>;
+
+			trips {
+				mtktscpu_crit: mtktscpu_crit@0 {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mtktsbattery {
+			polling-delay = <1000>;
+			polling-delay-passive = <1000>;
+			thermal-sensors = <&lvts 1>;
+
+			trips {
+				mtktsbattery_crit: mtktsbattery_crit@0 {
+					temperature = <60000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mtktsAP {
+			polling-delay = <1000>;
+			polling-delay-passive = <1000>;
+			thermal-sensors = <&lvts 2>;
+
+			trips {
+				mtktsAP_crit: mtktsAP_crit@0 {
+					temperature = <90000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		mtktsbtsmdpa {
+			polling-delay = <1000>;
+			polling-delay-passive = <1000>;
+			thermal-sensors = <&lvts 3>;
+
+			trips {
+				mtktsbtsmdpa_crit: mtktsbtsmdpa_crit@0 {
+					temperature = <110000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
 	};
 
 	tboard_thermistor1: thermal-sensor1 {
