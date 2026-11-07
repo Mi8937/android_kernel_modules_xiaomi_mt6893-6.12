@@ -582,6 +582,11 @@ config() {
         -e 's|^CONFIG_PINCTRL_MT6991=m|# CONFIG_PINCTRL_MT6991 is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
+        # MTK_THERMAL is the parent switch; the LVTS sensor driver and the
+        # thermal interface (/dev/thermal + ioctl) only exist under it.  The
+        # vendor thermal HAL binds its zones through that interface, not
+        # through plain sysfs, so it cannot start without it.
+        -e 's|^# CONFIG_MTK_THERMAL is not set|CONFIG_MTK_THERMAL=y|'
     )
     # optional console= for bringup (MTK UART); empty by default
     if [ -n "$CONSOLE_APPEND" ]; then
@@ -641,6 +646,9 @@ config() {
             echo "${k}=${v}" >> "$f"
         fi
     }
+    set_cfg CONFIG_MTK_THERMAL y
+    set_cfg CONFIG_MTK_LVTS_THERMAL y
+    set_cfg CONFIG_MTK_THERMAL_INTERFACE m
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert
