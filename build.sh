@@ -582,11 +582,6 @@ config() {
         -e 's|^CONFIG_PINCTRL_MT6991=m|# CONFIG_PINCTRL_MT6991 is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
-        # The vendor thermal HAL needs the LVTS sensor driver; without
-        # MTK_THERMAL there are zero thermal zones, the HAL aborts on
-        # 'ThermalHAL could not be initialized properly' and SystemServer
-        # blocks in HardwarePropertiesManagerService, stalling the boot.
-        -e 's|^# CONFIG_MTK_THERMAL is not set|CONFIG_MTK_THERMAL=y|'
     )
     # optional console= for bringup (MTK UART); empty by default
     if [ -n "$CONSOLE_APPEND" ]; then
@@ -646,13 +641,6 @@ config() {
             echo "${k}=${v}" >> "$f"
         fi
     }
-    # MTK_THERMAL is the parent switch (LVTS only appears under it), the
-    # LVTS driver supplies the sensors, and MTK_THERMAL_INTERFACE is the
-    # userspace daemon channel the vendor thermal HAL talks over (its socket
-    # otherwise fails with "Protocol not supported").
-    set_cfg CONFIG_MTK_THERMAL y
-    set_cfg CONFIG_MTK_LVTS_THERMAL y
-    set_cfg CONFIG_MTK_THERMAL_INTERFACE m
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert

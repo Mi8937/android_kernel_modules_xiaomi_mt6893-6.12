@@ -331,8 +331,6 @@ static const struct kernel_param_ops ares_modeset_now_ops = {
 };
 module_param_cb(ares_modeset_now, &ares_modeset_now_ops, NULL, 0200);
 
-int mtk_thermal_compat_init(void);
-
 static int mtk_drm_bind(struct device *dev)
 {
 
@@ -342,11 +340,6 @@ static int mtk_drm_bind(struct device *dev)
 	int ret;
 
 	DDPINFO("%s+\n", __func__);
-
-	/* Provide the thermal objects the vendor thermal HAL looks up by name;
-	 * without them SystemServer blocks waiting for IThermal to register.
-	 */
-	mtk_thermal_compat_init();
 
 	drm = drm_dev_alloc(&mtk_drm_driver, dev);
 	ARES_MARK("ARESDBG dev_alloc=%px\n", drm);
