@@ -37,6 +37,14 @@ static bool trace_tee_mutex = true;
 module_param(trace_tee_mutex, bool, 0644);
 MODULE_PARM_DESC(trace_tee_mutex, "Trace tee_mutex acquire/release");
 
+/*
+ * The secure world can keep returning RPC_FOREIGN_INTR without making any
+ * progress.  The caller then spins inside the SMC path forever while holding
+ * tee_mutex, which deadlocks every other TEE client and in turn makes
+ * keystore fail.  Bail out after this many in a row so the lock is released.
+ */
+#define OPTEE_MAX_FOREIGN_INTR	100
+
 #define DEBUG_CALL 0
 extern struct mutex tee_mutex;
 struct optee_call_waiter {
@@ -156,6 +164,7 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 	u32 ret;
 	struct cpumask save_mask_enter = {};
 	long prev_nice = task_nice(current);
+	int foreign_intr_cnt = 0;
 
 	if (DEBUG_CALL)
 		pr_err("do call with args\n");
@@ -217,6 +226,17 @@ u32 optee_do_call_with_arg(struct tee_context *ctx, phys_addr_t parg)
 				set_cpus_allowed_ptr(current, get_cpu_mask(param.a3));
 				need_restore_mask = 1;
 			}
+			if (res.a0 == OPTEE_SMC_RETURN_RPC_FOREIGN_INTR) {
+				if (++foreign_intr_cnt > OPTEE_MAX_FOREIGN_INTR) {
+					pr_err("optee: %d consecutive foreign interrupts, aborting call\n",
+					       foreign_intr_cnt);
+					ret = res.a0;
+					break;
+				}
+			} else {
+				foreign_intr_cnt = 0;
+			}
+
 			optee_handle_rpc(ctx, &param, &call_ctx);
 		} else {
 			ret = res.a0;
