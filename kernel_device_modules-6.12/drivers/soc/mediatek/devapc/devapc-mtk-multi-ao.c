@@ -874,7 +874,6 @@ static void start_devapc(void)
 	void __iomem *pd_apc_con_reg;
 	uint32_t vio_shift_sta;
 	int slave_type, i, vio_idx, tmp_vio_idx, index;
-	uint32_t retry = RETRY_COUNT;
 
 	ndevices = mtk_devapc_ctx->soc->ndevices;
 	device_info = mtk_devapc_ctx->soc->device_info;
@@ -915,23 +914,25 @@ static void start_devapc(void)
 				continue;
 
 			vio_idx = device_info[slave_type][i].vio_index;
-			if ((check_vio_status(slave_type, vio_idx) ==
-					VIOLATION_TRIGGERED) &&
+			if (check_vio_status(slave_type, vio_idx) ==
+					VIOLATION_TRIGGERED &&
 					clear_vio_status(slave_type, vio_idx)) {
-				pr_warn(PFX "%s, %s:0x%x, %s:0x%x, %s:%d\n",
-					"clear vio status failed",
+				/*
+				 * VIO_STA / SHIFT_STA are read-only for the
+				 * AP, so a violation latched before Linux started
+				 * cannot be cleared here.  Keep this module masked
+				 * instead of re-enabling it - the level-triggered
+				 * interrupt would re-enter the handler immediately
+				 * and flood the log (~3.5k lines/s measured).
+				 */
+				pr_warn(PFX "violation not clearable, leaving it masked: %s:0x%x %s:0x%x\n",
 					"slave_type", slave_type,
-					"vio_index", vio_idx,
-					"retry", retry);
+					"vio_index", vio_idx);
 
 				index = i;
 				mtk_devapc_dump_vio_dbg(slave_type, &tmp_vio_idx,
 						&index);
-
-				if (--retry)
-					i = index - 1;
-				else
-					retry = RETRY_COUNT;
+				continue;
 			}
 
 			mask_module_irq(slave_type, vio_idx, false);
@@ -1072,8 +1073,8 @@ static void devapc_extra_handler(int slave_type, const char *vio_master,
  */
 static void devapc_dump_info(bool booting)
 {
-	static unsigned int ares_dump_cnt;
-	bool ares_quiet = (ares_dump_cnt++ >= 3);
+	static bool stuck_reported;
+	bool stuck;
 
 	uint32_t slave_type_num = mtk_devapc_ctx->soc->slave_type_num;
 	const struct mtk_device_info **device_info;
@@ -1120,19 +1121,12 @@ static void devapc_dump_info(bool booting)
 
 		mask_module_irq(slave_type, vio_idx, true);
 
-		if (clear_vio_status(slave_type, vio_idx))
-			pr_warn(PFX "%s, %s:0x%x, %s:0x%x\n",
-					"clear vio status failed",
+		stuck = clear_vio_status(slave_type, vio_idx);
+		if (stuck && !stuck_reported) {
+			pr_warn(PFX "violation not clearable, masking it: %s:0x%x %s:0x%x\n",
 					"slave_type", slave_type,
 					"vio_index", vio_idx);
-
-		if (ares_quiet) {
-			mask_module_irq(slave_type, vio_idx, false);
-			set_devapc_subsys_power_off(ndevices[slave_type].devapc_type);
-			if (printk_ratelimit())
-				pr_warn(PFX "violation report suppressed (slave_type:0x%x vio_index:0x%x)\n",
-					slave_type, vio_idx);
-			continue;
+			stuck_reported = true;
 		}
 
 		perm = get_permission(slave_type, index, vio_info->domain_id);
@@ -1165,9 +1159,11 @@ static void devapc_dump_info(bool booting)
 
 		vio_type = devapc_vio_reason(perm);
 
-		devapc_extra_handler(slave_type, vio_master, vio_idx,
-				vio_info->vio_addr, vio_type);
-		mask_module_irq(slave_type, vio_idx, false);
+		if (!stuck) {
+			devapc_extra_handler(slave_type, vio_master, vio_idx,
+					vio_info->vio_addr, vio_type);
+			mask_module_irq(slave_type, vio_idx, false);
+		}
 
 		if (!booting)
 			set_devapc_subsys_power_off(ndevices[slave_type].devapc_type);
@@ -1181,8 +1177,8 @@ static void devapc_dump_info(bool booting)
  */
 static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 {
-	static unsigned int ares_irq_cnt;
-	bool ares_quiet = (ares_irq_cnt++ >= 3);
+	static bool stuck_reported;
+	bool stuck = false;
 
 	uint32_t slave_type_num = mtk_devapc_ctx->soc->slave_type_num;
 	uint32_t irq_type_num = IRQ_TYPE_NUM_DEFAULT;
@@ -1265,19 +1261,12 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 
 		mask_module_irq(slave_type, vio_idx, true);
 
-		if (clear_vio_status(slave_type, vio_idx))
-			pr_warn(PFX "%s, %s:0x%x, %s:0x%x\n",
-					"clear vio status failed",
+		stuck = clear_vio_status(slave_type, vio_idx);
+		if (stuck && !stuck_reported) {
+			pr_warn(PFX "violation not clearable, masking it: %s:0x%x %s:0x%x\n",
 					"slave_type", slave_type,
 					"vio_index", vio_idx);
-
-		if (ares_quiet) {
-			mask_module_irq(slave_type, vio_idx, false);
-			set_devapc_subsys_power_off(ndevices[slave_type].devapc_type);
-			if (printk_ratelimit())
-				pr_warn(PFX "violation report suppressed (slave_type:0x%x vio_index:0x%x)\n",
-					slave_type, vio_idx);
-			continue;
+			stuck_reported = true;
 		}
 
 		perm = get_permission(slave_type, index, vio_info->domain_id);
@@ -1314,7 +1303,9 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 		break;
 	}
 
-	if (vio_type < DEVAPC_VIO_ABNORMAL) {
+	if (stuck) {
+		/* status cannot be cleared, leave the IRQ masked */
+	} else if (vio_type < DEVAPC_VIO_ABNORMAL) {
 		devapc_extra_handler(slave_type, vio_master, vio_idx,
 			vio_info->vio_addr,vio_type);
 		mask_module_irq(slave_type, vio_idx, false);
