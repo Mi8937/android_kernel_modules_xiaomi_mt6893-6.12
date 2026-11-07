@@ -827,6 +827,8 @@ static void mtk_ovl_layer_on(struct mtk_ddp_comp *comp, unsigned int idx,
 {
 	unsigned int con;
 
+	ARES_MARK("ARESON: comp=%d idx=%u ext=%u\n", comp->id, idx, ext_idx);
+
 	if (ext_idx != LYE_NORMAL) {
 		unsigned int con_mask;
 
@@ -852,6 +854,8 @@ static void mtk_ovl_layer_off(struct mtk_ddp_comp *comp, unsigned int idx,
 			      unsigned int ext_idx, struct cmdq_pkt *handle)
 {
 	u32 wcg_mask = 0, wcg_value = 0, sel_value = 0, sel_mask = 0;
+
+	ARES_MARK("ARESOFF: comp=%d idx=%u ext=%u\n", comp->id, idx, ext_idx);
 
 	if (ext_idx != LYE_NORMAL) {
 		SET_VAL_MASK(wcg_value, wcg_mask, 0,
@@ -1723,6 +1727,139 @@ static const struct kernel_param_ops ares_ovl_addr_ops = {
 };
 module_param_cb(ares_ovl_hw_addr, &ares_ovl_addr_ops, NULL, 0444);
 
+/*
+ * ares: dump the first 64 bytes of whatever the OVL is currently scanning.
+ *   echo 1 > .../ares_probe_now
+ */
+static int ares_probe_now_set(const char *val, const struct kernel_param *kp)
+{
+	struct iommu_domain *dom;
+	phys_addr_t pa = 0;
+	u32 addr, px[32];
+	void *va;
+	int i;
+
+	if (!ares_ovl_dbg_comp || !ares_ovl_dbg_comp->regs)
+		return 0;
+
+	addr = readl(ares_ovl_dbg_comp->regs + ares_ovl_dbg_off);
+	dom = iommu_get_domain_for_dev(ares_ovl_dbg_comp->dev);
+
+	pr_err("ARESDUMP: con=%#x pitch=%#x size=%#x src_con=%#x dpcon=%#x lx=%#x hdr=%#x\n",
+	       readl(ares_ovl_dbg_comp->regs + 0x30),
+	       readl(ares_ovl_dbg_comp->regs + 0x44),
+	       readl(ares_ovl_dbg_comp->regs + 0x38),
+	       readl(ares_ovl_dbg_comp->regs + 0x2c),
+	       readl(ares_ovl_dbg_comp->regs + 0x24),
+	       readl(ares_ovl_dbg_comp->regs + 0xf40),
+	       readl(ares_ovl_dbg_comp->regs + 0xf44));
+
+	/* data region, then the AFBC header region 0x28000 below it */
+	for (int pass = 0; pass < 2; pass++) {
+		u32 base = addr - (pass ? 0x28000 : 0);
+
+		pa = dom ? iommu_iova_to_phys(dom, base) : base;
+		pr_err("ARESDUMP[%s]: iova=%#x pa=%pa\n",
+		       pass ? "hdr" : "data", base, &pa);
+		if (!pa)
+			continue;
+
+		/* cached view */
+		va = memremap(pa, 128, MEMREMAP_WB);
+		if (va) {
+			memcpy(px, va, 128);
+			memunmap(va);
+			for (i = 0; i < 32; i += 4)
+				pr_err("ARESDUMP[%s WB %02d]: %08x %08x %08x %08x\n",
+				       pass ? "hdr" : "data", i,
+				       px[i], px[i + 1], px[i + 2], px[i + 3]);
+		}
+
+		/* uncached / write-combined view: what the OVL actually gets */
+		va = memremap(pa, 128, MEMREMAP_WC);
+		if (va) {
+			memcpy(px, va, 128);
+			memunmap(va);
+			for (i = 0; i < 32; i += 4)
+				pr_err("ARESDUMP[%s WC %02d]: %08x %08x %08x %08x\n",
+				       pass ? "hdr" : "data", i,
+				       px[i], px[i + 1], px[i + 2], px[i + 3]);
+		}
+	}
+	return 0;
+}
+
+static const struct kernel_param_ops ares_probe_now_ops = {
+	.set = ares_probe_now_set,
+};
+module_param_cb(ares_probe_now, &ares_probe_now_ops, NULL, 0200);
+
+/*
+ * ares: translate the layer IOVA the OVL is about to scan and read the first
+ * pixels back, so we can tell "the OVL reads the wrong physical memory" from
+ * "the OVL reads the right memory but decodes it wrongly".
+ */
+static void ares_probe_layer(struct mtk_ddp_comp *comp, dma_addr_t addr,
+			     int enabled)
+{
+	struct iommu_domain *dom;
+	phys_addr_t pa = 0;
+	void *va;
+	u32 px[4] = { 0, 0, 0, 0 };
+	static int probe_left = 24;
+
+	if (!addr || probe_left <= 0)
+		return;
+	probe_left--;
+
+	dom = iommu_get_domain_for_dev(comp->dev);
+	if (!dom) {
+		pr_err("ARESPROBE: en=%d iova=%pad NO IOMMU DOMAIN (%s)\n",
+		       enabled, &addr,
+		       comp->dev ? dev_name(comp->dev) : "?");
+		/* the address may already be physical (fbdev colour bars) */
+		pa = (phys_addr_t)addr;
+	} else {
+		pa = iommu_iova_to_phys(dom, addr);
+		if (!pa)
+			pa = (phys_addr_t)addr;
+	}
+
+	va = memremap(pa, 64, MEMREMAP_WB);
+	if (va) {
+		memcpy(px, va, sizeof(px));
+		memunmap(va);
+	}
+	pr_err("ARESPROBE: en=%d iova=%pad -> pa=%pa px=%08x %08x %08x %08x\n",
+	       enabled, &addr, &pa, px[0], px[1], px[2], px[3]);
+}
+
+/*
+ * ares: packet-tail canary.  cmdq_pkt_write() calls made after this point in the
+ * same packet are what enables the layer, so if the OVL never shows a layer
+ * enabled we need to know whether the tail of the packet executes at all.
+ */
+static atomic_t ares_ovl_canary = ATOMIC_INIT(0);
+
+static int ares_ovl_canary_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&ares_ovl_canary));
+}
+
+static const struct kernel_param_ops ares_ovl_canary_ops = {
+	.get = ares_ovl_canary_get,
+};
+module_param_cb(ares_ovl_canary, &ares_ovl_canary_ops, NULL, 0444);
+
+/*
+ * ares: -1 = derive compression from the framebuffer modifier, 0/1 = force.
+ * The COMPRESS plane property alone is not trustworthy: it has been seen to
+ * leave the OVL with AFBC addressing and the FBDC decoder disabled at once.
+ */
+static int ares_force_compress = -1;
+module_param(ares_force_compress, int, 0644);
+MODULE_PARM_DESC(ares_force_compress, "Force FBDC/AFBC: -1 derive from fb modifier, 0/1 force");
+
 static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 				 struct mtk_plane_state *state,
 				 struct cmdq_pkt *handle)
@@ -1752,6 +1889,11 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	ares_ovl_dbg_comp = comp;
 	ares_ovl_dbg_off = ovl->data->addr;
 	struct mtk_plane_pending_state *pending = &state->pending;
+
+	/* ares: probe every configured layer, enabled or not - most commits on
+	 * this port arrive with enable=0, and gating on enable hid the probe */
+	if (idx == 0 && pending->addr)
+		ares_probe_layer(comp, pending->addr, pending->enable);
 	int rotate = 0;
 
 	/*
@@ -1804,6 +1946,32 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 	unsigned int value = 0, mask = 0, fmt_ex = 0;
 	unsigned long long temp_bw;
 	unsigned int dim_color;
+
+	/*
+	 * ares: never program a layer that has no buffer.  Keeping the enable
+	 * intent across a CRTC restart (ares_keep_layer_state) can leave
+	 * enable=1 together with addr/pitch/size = 0, and the OVL then scans
+	 * physical address 0 - which is what the panel shows as black with
+	 * rainbow noise, and why the boot animation is never visible.
+	 */
+	if (pending->enable &&
+	    (!pending->addr || !pending->width || !pending->height)) {
+		ARES_MARK("ARESEMPTY: skip layer %u (addr=%#llx %ux%u)\n",
+			  idx, (unsigned long long)pending->addr,
+			  pending->width, pending->height);
+		pending->enable = 0;
+	}
+
+	/*
+	 * ares: trust the buffer's modifier over the COMPRESS property.  gralloc
+	 * publishes an AFBC modifier for compressed buffers, and using the
+	 * property alone left the decoder disabled while the addresses were
+	 * still AFBC-shaped.
+	 */
+	if (ares_force_compress >= 0)
+		pending->prop_val[PLANE_PROP_COMPRESS] = ares_force_compress;
+	else if (pending->modifier)
+		pending->prop_val[PLANE_PROP_COMPRESS] = 1;
 
 	/* handle dim layer for compression flag & color dim*/
 	if (fmt == DRM_FORMAT_C8) {
@@ -2000,6 +2168,11 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 		mtk_dprec_mmp_dump_ovl_layer(state);
 
 	}
+
+	/* ares: canary - last write of this packet */
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		       comp->regs_pa + DISP_REG_OVL_DUMMY_REG,
+		       (u32)atomic_inc_return(&ares_ovl_canary), ~0);
 }
 
 static bool compr_l_config_PVRIC_V3_1(struct mtk_ddp_comp *comp,
@@ -2416,6 +2589,18 @@ static bool compr_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 
 	/* 1. cal & set OVL_LX_FBDC_EN */
 	lx_fbdc_en = (compress != 0);
+	/*
+	 * ares: keep the block-mode configuration in the same packet as the
+	 * FBDC enable.  mtk_ovl_start() only writes it once, and reading it back
+	 * returns 0 here while the addresses are still AFBC-shaped, which makes
+	 * the decoder run with the wrong block layout (flat field + rainbow
+	 * noise on the panel).
+	 */
+	if (lx_fbdc_en)
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + DISP_REG_OVL_FBDC_CFG1,
+			       FBDC_8XE_MODE | FBDC_FILTER_EN,
+			       FBDC_8XE_MODE | FBDC_FILTER_EN);
 	if (ext_lye_idx != LYE_NORMAL)
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			comp->regs_pa + DISP_REG_OVL_DATAPATH_EXT_CON,

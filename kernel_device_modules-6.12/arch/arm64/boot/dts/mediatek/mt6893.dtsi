@@ -4209,6 +4209,14 @@ cpus {
 			mediatek,smi-supply = <&smi_common 0>;
 			reg = <0 0x14118000 0 0x1000>;
 			mediatek,larb-id = <0>;
+			/* ares: OVL0/RDMA0/WDMA0 are on this larb.  Without
+			 * init-power-on the larb stays runtime-suspended and the
+			 * IOMMU display port is never powered (mtk_iommu.c checks
+			 * this property); OVL0 then reads IOVAs as physical
+			 * addresses and the panel shows noise.  larb1 (OVL0_2L)
+			 * already has it - this is the missing counterpart.
+			 */
+			init-power-on;
 			power-domains = <&scpsys MT6893_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys_config_clk CLK_MM_SMI_COMMON>,
 					 <&mmsys_config_clk CLK_MM_SMI_GALS>,
@@ -4239,6 +4247,13 @@ cpus {
 		mmqos: interconnect {
 			compatible = "mediatek,mt6893-mmqos";
 			#mtk-interconnect-cells = <1>;
+			/* ares: the mainline interconnect core looks for the generic
+			 * property, not MTK's #mtk-interconnect-cells.  Without it
+			 * of_icc_get() fails with -EINVAL for every consumer, the
+			 * display never votes for bandwidth and the OVL underflows
+			 * (torn frames -> colour noise).
+			 */
+			#interconnect-cells = <1>;
 			mediatek,larbs-supply = <&smi_larb0 &smi_larb1 &smi_larb2 &smi_larb3
 				&smi_larb4 &smi_larb5 &smi_larb7 &smi_larb8 &smi_larb9
 				&smi_larb11 &smi_larb13 &smi_larb14 &smi_larb15
@@ -7655,8 +7670,16 @@ cpus {
 			helper-value = <0>, /*MTK_DRM_OPT_STAGE*/
 				<1>, /*MTK_DRM_OPT_USE_CMDQ*/
 				<1>, /*MTK_DRM_OPT_USE_M4U*/
-				<1>, /*MTK_DRM_OPT_MMQOS_SUPPORT*/
-				<1>, /*MTK_DRM_OPT_MMDVFS_SUPPORT*/
+				/*
+				 * ares: the legacy DRM driver (mediatek/legacy) has no
+				 * MMQOS/MMDVFS helper options, so these two entries shifted
+				 * every option that follows by two: USE_PQ read back as 0
+				 * (all PQ blocks, DITHER included, were bypassed - 10 bit
+				 * DPP data fed to an 8bpc DSC, i.e. the colour noise) and
+				 * ESD_CHECK_SWITCH read back as 1 (the ESD probe then
+				 * recovered the CRTC every few seconds - the black flashes).
+				 * Keep the array in the legacy enum order.
+				 */
 				<0>, /*MTK_DRM_OPT_SODI_SUPPORT*/
 				<1>, /*MTK_DRM_OPT_IDLE_MGR*/
 				<0>, /*MTK_DRM_OPT_IDLEMGR_SWTCH_DECOUPLE*/
@@ -7668,7 +7691,13 @@ cpus {
 				<0>, /*MTK_DRM_OPT_MET_LOG*/
 				<1>, /*MTK_DRM_OPT_USE_PQ*/
 				<1>, /*MTK_DRM_OPT_ESD_CHECK_RECOVERY*/
-				<1>, /*MTK_DRM_OPT_ESD_CHECK_SWITCH*/
+				/*
+				 * ares: off for bring-up.  The ESD probe's CMDQ packet
+				 * times out (esd_cmdq_timeout_cb), the check reports a
+				 * failure and mtk_disp_recovery() disables/re-enables the
+				 * CRTC, which flickers the panel black.
+				 */
+				<0>, /*MTK_DRM_OPT_ESD_CHECK_SWITCH*/
 				<1>, /*MTK_DRM_OPT_PRESENT_FENCE*/
 				<0>, /*MTK_DRM_OPT_RDMA_UNDERFLOW_AEE*/
 				<0>, /*MTK_DRM_OPT_DSI_UNDERRUN_AEE*/

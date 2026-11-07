@@ -1825,6 +1825,33 @@ void mtk_mipi_tx_pll_rate_set_adpt(struct phy *phy, unsigned long rate)
 
 	DDPDBG("%s set rate: %lu Hz\n", __func__, rate);
 
+	/*
+	 * ares: program the PLL here instead of relying on clk_set_rate().
+	 *
+	 * mtk_dsi_set_data_rate() uses clk_set_rate(dsi->hs_clk, ...), but the
+	 * MIPI PLL is registered with CLK_SET_RATE_GATE and is already prepared,
+	 * so the CCF marks it rate protected (protect_count) and every
+	 * clk_set_rate() fails with -EBUSY ("ares: set data rate failed").
+	 * .pll_prepare() also returns early when the PLL is already running, and
+	 * the probe time power on programmed it with data_rate == 0 (rate < 125
+	 * MHz is rejected, so the PLL stayed off), which means the panel rate
+	 * never reached the hardware: mipi_tx0_pll stayed at 0 Hz, the DSI sent
+	 * no high speed data and the panel showed colour noise with intermittent
+	 * black frames.
+	 *
+	 * Drop the PLL enable bit and let the driver program it again from
+	 * data_rate_adpt.
+	 */
+	if (rate && rate != mipi_tx->data_rate_adpt && mipi_tx->driver_data &&
+	    mipi_tx->driver_data->pll_prepare) {
+		mipi_tx->data_rate_adpt = rate;
+		mtk_mipi_tx_clear_bits(mipi_tx, MIPITX_PLL_CON1, RG_DSI_PLL_EN);
+		mipi_tx->driver_data->pll_prepare(&mipi_tx->pll_hw);
+		DDPPR_ERR("ares: mipi pll set to %lu MHz, enabled=%d\n",
+			  rate, mtk_is_mipi_tx_enable(&mipi_tx->pll_hw));
+		return;
+	}
+
 	mipi_tx->data_rate_adpt = rate;
 }
 

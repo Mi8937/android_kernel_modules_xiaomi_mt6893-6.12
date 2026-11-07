@@ -876,8 +876,27 @@ int mtk_drm_gem_dumb_create(struct drm_file *file_priv, struct drm_device *dev,
 	struct mtk_drm_gem_obj *mtk_gem;
 	int ret;
 
+	/*
+	 * ares: the vendor composer asks for bpp = 8 but then binds the buffer
+	 * as RGB888 (3 bytes per pixel), so the allocation ends up a third of
+	 * what the OVL reads.  The layer then walks off the end of the buffer
+	 * and the panel shows whatever memory follows it - the colour noise.
+	 *
+	 * The pitch computed here is the one the composer passes back to
+	 * AddFB2, so rounding the request up keeps the stride coherent for
+	 * both the GPU and the OVL.
+	 */
+	if (args->bpp < 32)
+		args->bpp = 32;
+
 	args->pitch = DIV_ROUND_UP(args->width * args->bpp, 8);
 	args->size = (__u64)args->pitch * (__u64)args->height;
+
+	/* ares: the scanout buffer comes back ~3x too small, log the input */
+	DDPPR_ERR("ARESDUMB: %s pid=%d %ux%u bpp=%u pitch=%u size=%llu\n",
+		  current->comm, current->pid,
+		  args->width, args->height, args->bpp, args->pitch,
+		  (unsigned long long)args->size);
 
 	/* ares: keep a kernel mapping so bring-up code can peek at pixels */
 	mtk_gem = mtk_drm_gem_create(dev, args->size, true);
@@ -1190,6 +1209,30 @@ struct sg_table *mtk_gem_prime_get_sg_table(struct drm_gem_object *obj)
 		DDPPR_ERR("%s:%d sgt alloc error\n",
 			   __func__, __LINE__);
 		return ERR_PTR(-ENOMEM);
+	}
+
+	/*
+	 * ares: buffers carved out of the disp_scanout reservation are only
+	 * reachable through the memremap cookie, and that address is not part
+	 * of the kernel linear map.  dma_get_sgtable_attrs() derives the pages
+	 * with virt_to_page(), so for those buffers it hands the importer
+	 * (mali, through the dma-buf) a completely unrelated physical range -
+	 * the GPU then renders somewhere else and the OVL scans a buffer that
+	 * stays all zero (black panel).  The reservation is physically
+	 * contiguous, so describe it with its physical address instead.
+	 */
+	if (mtk_gem->ares_kind == ARES_GEM_POOL ||
+	    mtk_gem->ares_kind == ARES_GEM_FB) {
+		ret = sg_alloc_table(sgt, 1, GFP_KERNEL);
+		if (ret) {
+			DDPPR_ERR("ares: sgt alloc failed %d\n", ret);
+			kfree(sgt);
+			return ERR_PTR(ret);
+		}
+		sg_set_page(sgt->sgl,
+			    pfn_to_page(PFN_DOWN(mtk_gem->dma_addr)),
+			    obj->size, 0);
+		return sgt;
 	}
 
 	ret = dma_get_sgtable_attrs(priv->dma_dev, sgt, mtk_gem->cookie,

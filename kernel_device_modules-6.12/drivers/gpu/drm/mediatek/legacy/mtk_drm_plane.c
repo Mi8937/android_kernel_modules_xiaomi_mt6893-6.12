@@ -64,8 +64,8 @@ static const u32 formats[] = {
 	DRM_FORMAT_RGBX8888, DRM_FORMAT_BGRA8888, DRM_FORMAT_RGBA8888,
 	DRM_FORMAT_BGR888,   DRM_FORMAT_RGB888,   DRM_FORMAT_BGR565,
 	DRM_FORMAT_RGB565,   DRM_FORMAT_YUYV,     DRM_FORMAT_YVYU,
-	DRM_FORMAT_UYVY,     DRM_FORMAT_VYUY,     DRM_FORMAT_ABGR2101010,
-	DRM_FORMAT_ABGR16161616F,
+	DRM_FORMAT_UYVY,     DRM_FORMAT_VYUY,
+	DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR16161616F,
 	DRM_FORMAT_RGB332, // for skip_update
 };
 
@@ -346,14 +346,28 @@ static int mtk_plane_atomic_check(struct drm_plane *plane,
 	if (!crtc_state)
 		return 0;
 
-	if (mtk_drm_helper_get_opt(private->helper_opt, MTK_DRM_OPT_RPO))
-		return drm_atomic_helper_check_plane_state(
+	{
+		bool rpo = mtk_drm_helper_get_opt(private->helper_opt,
+						  MTK_DRM_OPT_RPO);
+		int ret = rpo ?
+			drm_atomic_helper_check_plane_state(
 				state, crtc_state, MTK_DRM_PLANE_SCALING_MIN,
-				MTK_DRM_PLANE_SCALING_MAX, true, true);
-	else
-		return drm_atomic_helper_check_plane_state(
+				MTK_DRM_PLANE_SCALING_MAX, true, true) :
+			drm_atomic_helper_check_plane_state(
 				state, crtc_state, DRM_PLANE_HELPER_NO_SCALING,
 				DRM_PLANE_HELPER_NO_SCALING, true, true);
+
+		if (ret)
+			pr_err("ares: %s check=%d rpo=%d fmt=%#x src=%ux%u+%d+%d dst=%ux%u+%d+%d fb=%ux%u crtc=%ux%u\n",
+			       plane->name, ret, rpo, fb->format->format,
+			       state->src_w >> 16, state->src_h >> 16,
+			       state->src_x >> 16, state->src_y >> 16,
+			       state->crtc_w, state->crtc_h,
+			       state->crtc_x, state->crtc_y,
+			       fb->width, fb->height,
+			       crtc_state->mode.hdisplay, crtc_state->mode.vdisplay);
+		return ret;
+	}
 }
 
 #ifdef MTK_DRM_ADVANCE
@@ -450,6 +464,19 @@ static void mtk_plane_atomic_update(struct drm_plane *plane,
 	}
 
 	state->pending.enable = plane->state->visible;
+	state->ares_last_enable = state->pending.enable;
+	{
+		static int ares_upd;
+		struct drm_plane_state *ps = plane->state;
+
+		if (!ps->visible && ares_upd++ < 200)
+			pr_err("ares: planeupd %s vis=%d crtc=%px fb=%px src=%dx%d+%d+%d dst=%dx%d+%d+%d rot=%d\n",
+			       plane->name, ps->visible, ps->crtc, ps->fb,
+			       ps->src_w >> 16, ps->src_h >> 16,
+			       ps->src_x >> 16, ps->src_y >> 16,
+			       ps->crtc_w, ps->crtc_h,
+			       ps->crtc_x, ps->crtc_y, ps->rotation);
+	}
 	state->pending.pitch = fb->pitches[0];
 	state->pending.format = fb->format->format;
 	state->pending.modifier = fb->modifier;
@@ -568,6 +595,8 @@ static void mtk_plane_atomic_disable(struct drm_plane *plane,
 	struct mtk_plane_state *state = to_mtk_plane_state(plane->state);
 
 	state->pending.enable = false;
+	/* ares: a deliberate hide must not be undone by the restore path */
+	state->ares_last_enable = false;
 	wmb(); /* Make sure the above parameter is set before update */
 	state->pending.dirty = true;
 
@@ -590,6 +619,8 @@ static void mtk_plane_atomic_disable(struct drm_plane *plane,
 static int mtk_plane_prepare_fb(struct drm_plane *plane,
 				struct drm_plane_state *new_state)
 {
+	if (new_state->fb)
+		mtk_fb_wait(new_state->fb);
 	return 0;
 }
 

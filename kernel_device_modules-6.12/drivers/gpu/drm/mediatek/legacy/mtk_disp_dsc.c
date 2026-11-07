@@ -190,9 +190,15 @@ static void mtk_dsc_start(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
 		mtk_ddp_write_mask(comp, DSC_EN, DISP_REG_DSC_CON,
 				DSC_EN, handle);
 
-		/* DSC Empty flag always high */
-		mtk_ddp_write_mask(comp, 0x4000, DISP_REG_DSC_CON,
-				DSC_EMPTY_FLAG_SEL, handle);
+		/*
+		 * ares: do not set DSC_EMPTY_FLAG_SEL (bit 14).  4.19's
+		 * mtk_dsc_start() stops after DSC_EN, and with this write the
+		 * only difference in the whole DSC block is DSC_CON bit 14 -
+		 * everything else (PPS0..19, CFG, SLICEW/H) matches 4.19 byte
+		 * for byte.  Forcing the empty flag high makes the encoder look
+		 * permanently drained, so the DSI ships data the panel cannot
+		 * decode: colour noise once the kernel takes over from LK.
+		 */
 		if (comp->mtk_crtc->is_dual_pipe &&
 		comp->mtk_crtc->panel_ext->params->output_mode
 				== MTK_PANEL_DUAL_PORT) {
@@ -939,38 +945,15 @@ static void mtk_dsc_config(struct mtk_ddp_comp *comp,
 				((dsc_params->ext_pps_cfg.range_max_qp[14] & 0x1f) << 5) |
 				(dsc_params->ext_pps_cfg.range_min_qp[14] & 0x1f);
 			mtk_ddp_write_relaxed(comp, reg_val, DISP_REG_DSC_PPS19, handle);
-		} else if (dsc_params->bit_per_channel == 10) {
-			//10bpc_to_8bpp_20_slice_h
-			mtk_ddp_write(comp, 0x20001007, DISP_REG_DSC_PPS6, handle);
-			mtk_ddp_write(comp, 0x330F0F06, DISP_REG_DSC_PPS7, handle);
-			mtk_ddp_write(comp, 0x382a1c0e, DISP_REG_DSC_PPS8, handle);
-			mtk_ddp_write(comp, 0x69625446, DISP_REG_DSC_PPS9, handle);
-			mtk_ddp_write(comp, 0x7b797770, DISP_REG_DSC_PPS10, handle);
-			mtk_ddp_write(comp, 0x00007e7d, DISP_REG_DSC_PPS11, handle);
-			mtk_ddp_write(comp, 0x01040900, DISP_REG_DSC_PPS12, handle);
-			mtk_ddp_write(comp, 0xF9450125, DISP_REG_DSC_PPS13, handle);
-			mtk_ddp_write(comp, 0xE967F167, DISP_REG_DSC_PPS14, handle);
-			mtk_ddp_write(comp, 0xE187E167, DISP_REG_DSC_PPS15, handle);
-			mtk_ddp_write(comp, 0xD9C7E1A7, DISP_REG_DSC_PPS16, handle);
-			mtk_ddp_write(comp, 0xD1E9D9C9, DISP_REG_DSC_PPS17, handle);
-			mtk_ddp_write(comp, 0xD20DD1E9, DISP_REG_DSC_PPS18, handle);
-			mtk_ddp_write(comp, 0x0000D230, DISP_REG_DSC_PPS19, handle);
-		} else {
-			//8bpc_to_8bpp_20_slice_h
-			mtk_ddp_write(comp, 0x20000c03, DISP_REG_DSC_PPS6, handle);
-			mtk_ddp_write(comp, 0x330b0b06, DISP_REG_DSC_PPS7, handle);
-			mtk_ddp_write(comp, 0x382a1c0e, DISP_REG_DSC_PPS8, handle);
-			mtk_ddp_write(comp, 0x69625446, DISP_REG_DSC_PPS9, handle);
-			mtk_ddp_write(comp, 0x7b797770, DISP_REG_DSC_PPS10, handle);
-			mtk_ddp_write(comp, 0x00007e7d, DISP_REG_DSC_PPS11, handle);
-			mtk_ddp_write(comp, 0x00800880, DISP_REG_DSC_PPS12, handle);
-			mtk_ddp_write(comp, 0xf8c100a1, DISP_REG_DSC_PPS13, handle);
-			mtk_ddp_write(comp, 0xe8e3f0e3, DISP_REG_DSC_PPS14, handle);
-			mtk_ddp_write(comp, 0xe103e0e3, DISP_REG_DSC_PPS15, handle);
-			mtk_ddp_write(comp, 0xd943e123, DISP_REG_DSC_PPS16, handle);
-			mtk_ddp_write(comp, 0xd185d965, DISP_REG_DSC_PPS17, handle);
-			mtk_ddp_write(comp, 0xd1a7d1a5, DISP_REG_DSC_PPS18, handle);
-			mtk_ddp_write(comp, 0x0000d1ed, DISP_REG_DSC_PPS19, handle);
+			/*
+			 * ares: no ext_pps_cfg from the panel, so keep PPS6..PPS19 as
+			 * the bootloader left them - that is what 4.19 does (it only
+			 * programs PPS8..19 when rc_buf_thresh is non-zero) and the LK
+			 * logo displaying correctly proves those values suit this
+			 * panel.  The hardcoded 8bpc/10bpc tables that used to live
+			 * here also clobbered PPS6/PPS7, which are computed from
+			 * dsc_params a few lines above.
+			 */
 		}
 #if 0
 		if (comp->mtk_crtc->is_dual_pipe) {

@@ -529,6 +529,8 @@ unsigned int mtk_drm_find_possible_crtc_by_comp(struct drm_device *drm,
 	return ret;
 }
 
+void ares_mmqos_icc_init(struct device *dev, enum mtk_ddp_comp_id id);
+
 int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 		      struct mtk_ddp_comp *comp, enum mtk_ddp_comp_id comp_id,
 		      const struct mtk_ddp_comp_funcs *funcs)
@@ -598,6 +600,10 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 
 	/* handle larb resources */
 	mtk_ddp_comp_set_larb(dev, node, comp);
+
+	/* ares: pick up this component's interconnect paths so the MM-QoS
+	 * hooks can actually vote for bandwidth (see mtk_mmqos_compat.c) */
+	ares_mmqos_icc_init(dev, comp_id);
 
 	DDPINFO("%s-\n", __func__);
 
@@ -701,14 +707,20 @@ static enum mtk_iommu_callback_ret_t
 #endif
 
 #define GET_M4U_PORT 0x1F
+static int ares_iommu_dbg;
 void mtk_ddp_comp_iommu_enable(struct mtk_ddp_comp *comp,
 			       struct cmdq_pkt *handle)
 {
 	int port, index, ret;
 	struct resource res;
 
-	if (!comp->dev || !comp->larb_dev)
+	if (!comp->dev || !comp->larb_dev) {
+		if (ares_iommu_dbg++ < 64)
+			pr_err("ARESIOMMU: comp=%d dev=%d larb=%d SKIPPED\n",
+			       comp->id, comp->dev ? 1 : 0,
+			       comp->larb_dev ? 1 : 0);
 		return;
+	}
 
 	index = 0;
 	while (1) {
@@ -730,16 +742,18 @@ void mtk_ddp_comp_iommu_enable(struct mtk_ddp_comp *comp,
 				comp->larb_dev->of_node->full_name);
 			return;
 		}
-#ifndef CONFIG_MTK_DISPLAY_M4U
-//bypass m4u
-	cmdq_pkt_write(handle, NULL,
-		res.start + SMI_LARB_NON_SEC_CON + port * 4, 0,
-		0x1);
-#else
+	/*
+	 * ares: force the port enable bit to 1 and report it.  The upstream
+	 * #ifndef CONFIG_MTK_DISPLAY_M4U branch writes 0 here ("bypass m4u"),
+	 * which leaves the display reading physical addresses; client buffers
+	 * live above 4 GB and then come out as garbage.
+	 */
+	if (ares_iommu_dbg++ < 64)
+		pr_err("ARESIOMMU: comp=%d port=%d larb=%pa val=1\n",
+		       comp->id, port, &res.start);
 	cmdq_pkt_write(handle, NULL,
 		res.start + SMI_LARB_NON_SEC_CON + port * 4, 0x1,
 		0x1);
-#endif
 
 		index++;
 	}

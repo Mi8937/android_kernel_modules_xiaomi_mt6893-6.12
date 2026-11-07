@@ -582,12 +582,28 @@ static const struct mtk_node_desc node_descs_mt6893[] = {
 static const char * const comm_muxes_mt6893[] = { "mm", "mdp" };
 static const char * const comm_icc_path_names_mt6893[] = { "icc-bw", "icc-bw" };
 static const char * const comm_icc_hrt_path_names_mt6893[] = { "icc-hrt-bw", "icc-hrt-bw" };
+/*
+ * ares: the per-larb ICC paths were never carried over from 4.19, so no
+ * bandwidth/OSTD vote ever reached larb0/larb1 (OVL0 / OVL0_2L).  The SMI
+ * port then runs with a minimal number of outstanding reads, the OVL cannot
+ * finish a frame before EOF (frame underflow) and the DSC compresses torn
+ * frames - the panel shows colour noise.  Larb list taken from the 4.19
+ * mmdvfs_pmqos "larb_groups" property.
+ */
+static const char * const larb_icc_path_names_mt6893[] = {
+	"larb0", "larb1", "larb2", "larb3", "larb4", "larb5", NULL,
+	"larb7", "larb8", "larb9", NULL, "larb11", NULL, "larb13",
+	"larb14", NULL, "larb16", "larb17", "larb18", "larb19", "larb20",
+	NULL, NULL, NULL
+};
+
 static const struct mtk_mmqos_desc mmqos_desc_mt6893 = {
 	.nodes = node_descs_mt6893,
 	.num_nodes = ARRAY_SIZE(node_descs_mt6893),
 	.comm_muxes = comm_muxes_mt6893,
 	.comm_icc_path_names = comm_icc_path_names_mt6893,
 	.comm_icc_hrt_path_names = comm_icc_hrt_path_names_mt6893,
+	.larb_icc_path_names = larb_icc_path_names_mt6893,
 	.max_ratio = 40,
 	.hrt_LPDDR4 = {
 		.hrt_bw = {3344, 0, 0},

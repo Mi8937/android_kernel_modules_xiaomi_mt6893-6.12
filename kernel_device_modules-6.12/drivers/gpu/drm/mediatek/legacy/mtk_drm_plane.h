@@ -203,6 +203,13 @@ struct mtk_plane_state {
 
 	/* property */
 	unsigned int prop_val[PLANE_PROP_MAX];
+
+	/*
+	 * ares: last enable intent from a real atomic update.  pending.enable is
+	 * cleared by mtk_crtc_disable_plane_setting() on every CRTC suspend and
+	 * must not be used to restore the layer afterwards.
+	 */
+	bool ares_last_enable;
 };
 
 #define to_mtk_plane_state(x) container_of(x, struct mtk_plane_state, base)

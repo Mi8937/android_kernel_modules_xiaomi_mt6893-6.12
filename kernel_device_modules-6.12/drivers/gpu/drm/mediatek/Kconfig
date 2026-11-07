@@ -23,6 +23,17 @@ config DEVICE_MODULES_DRM_MEDIATEK
 	  This driver provides kernel mode setting and
 	  buffer management to userspace.
 
+config MTK_DRE30_SUPPORT
+	bool "Enable the MTK DRE30 (DMDP_AAL0) display block"
+	default y
+	help
+	  The mt6893 display chain runs OVL -> RDMA -> COLOR -> CCORR ->
+	  DMDP_AAL0 -> AAL -> GAMMA -> POSTMASK -> DITHER -> DSI.  The
+	  DRE30 block in the middle is only programmed, and only added to
+	  mt6885_mtk_ddp_main[], when this is enabled.  4.19's
+	  ares_defconfig sets it; without it the block is left
+	  unconfigured in the middle of the pipeline.
+
 config DRM_MEDIATEK_CEC
 	tristate "DRM CEC Support for Mediatek SoCs"
 	help

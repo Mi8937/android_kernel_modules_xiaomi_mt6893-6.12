@@ -10,6 +10,7 @@
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/of_platform.h>
 #include <linux/pm_runtime.h>
 #include "mtk-cmdq-ext.h"
 #include <linux/module.h>

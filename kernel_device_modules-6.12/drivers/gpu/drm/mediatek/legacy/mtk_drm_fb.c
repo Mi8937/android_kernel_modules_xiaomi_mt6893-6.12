@@ -173,22 +173,67 @@ mtk_drm_framebuffer_create(struct drm_device *dev,
  *
  * Returns -ERESTARTSYS if interrupted, else 0.
  */
+/*
+ * ares: fence-wait accounting, read back through
+ * /sys/module/mediatek_drm_legacy/parameters/ares_fence_wait
+ */
+static atomic64_t ares_fence_waits = ATOMIC64_INIT(0);
+static atomic64_t ares_fence_woken = ATOMIC64_INIT(0);
+static atomic64_t ares_fence_max_us = ATOMIC64_INIT(0);
+
+static int ares_fence_wait_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "waits=%llu slow=%llu max_us=%llu\n",
+			 (unsigned long long)atomic64_read(&ares_fence_waits),
+			 (unsigned long long)atomic64_read(&ares_fence_woken),
+			 (unsigned long long)atomic64_read(&ares_fence_max_us));
+}
+
+static const struct kernel_param_ops ares_fence_wait_ops = {
+	.get = ares_fence_wait_get,
+};
+module_param_cb(ares_fence_wait, &ares_fence_wait_ops, NULL, 0444);
+
 int mtk_fb_wait(struct drm_framebuffer *fb)
 {
 	struct drm_gem_object *gem;
-	struct reservation_object *resv;
+	struct dma_resv *resv;
+	ktime_t start;
+	s64 us, max_us = 0;
 	long ret;
 
 	if (!fb)
 		return 0;
 
 	gem = mtk_fb_get_gem_obj(fb);
-	if (!gem || !gem->dma_buf || !gem->dma_buf->resv)
+	if (!gem)
 		return 0;
 
-	resv = gem->dma_buf->resv;
+	/*
+	 * ares: 6.12's drm_gem_prime_import_dev() only sets import_attach and
+	 * resv - it no longer sets dma_buf, which is what this check was
+	 * written against (4.19's drm_prime.c did set it).  Imported gralloc
+	 * buffers therefore took the early return below, so the display never
+	 * waited for the GPU's fences and the OVL scanned AFBC buffers that
+	 * were still being rendered - the colour noise on the panel.  resv is
+	 * set by the import path and points at the dma-buf's own resv.
+	 */
+	resv = gem->resv;
+	if (!resv && gem->dma_buf)
+		resv = gem->dma_buf->resv;
+	if (!resv)
+		return 0;
+
+	atomic64_inc(&ares_fence_waits);
+	start = ktime_get();
 	ret = dma_resv_wait_timeout(resv, false, true,
 						  MAX_SCHEDULE_TIMEOUT);
+	us = ktime_us_delta(ktime_get(), start);
+	max_us = atomic64_read(&ares_fence_max_us);
+	if (us > max_us)
+		atomic64_set(&ares_fence_max_us, us);
+	if (us > 100)
+		atomic64_inc(&ares_fence_woken);
 	/* MAX_SCHEDULE_TIMEOUT on success, -ERESTARTSYS if interrupted */
 	if (ret < 0) {
 		DDPAEE("%s:%d, invalid ret:%ld\n",

@@ -86,14 +86,16 @@ module_param_cb(ares_loop_cnt, &ares_loopcnt_ops, NULL, 0444);
 				       ares_loopcnt_pa, (val), ~0);            \
 	} while (0)
 
-static bool ares_force_ddp_config = true;   /* required: plane updates reach the OVL */
-module_param(ares_force_ddp_config, bool, 0644);
-MODULE_PARM_DESC(ares_force_ddp_config, "Run mtk_crtc_ddp_config() from atomic_flush");
+void ares_mmqos_vote_all(u32 bw_kbps);
 
 /* ares: the trigger loop blocks on EVENT_STREAM_BLOCK / EVENT_STREAM_DIRTY,
  * which the enable path is supposed to set; on this port they are never set and
  * the loop sits there forever. Let the loop start without those gates. */
-static bool ares_skip_loop_gate = true;   /* ares: 4.19 gates the loop */
+/* ares: the port never raises STREAM_BLOCK/STREAM_DIRTY, so the trigger
+ * loop must not wait for them - with the gate on the loop stalls on its
+ * first iteration and no frame ever completes (SF then has no present
+ * fence and stops committing). */
+static bool ares_skip_loop_gate = true;
 module_param(ares_skip_loop_gate, bool, 0644);
 MODULE_PARM_DESC(ares_skip_loop_gate, "Do not gate the trigger loop on STREAM_BLOCK/DIRTY");
 
@@ -108,6 +110,7 @@ MODULE_PARM_DESC(ares_skip_all_cmdq, "Skip all cmdq packet submissions in enable
 static bool ares_skip_trig_loop;   /* run the cmd-mode trigger loop */
 module_param(ares_skip_trig_loop, bool, 0644);
 MODULE_PARM_DESC(ares_skip_trig_loop, "Skip starting the GCE trigger loop");
+
 #include <drm/drm_atomic.h>
 #include <drm/drm_vblank.h>
 
@@ -134,6 +137,37 @@ static void mtk_crtc_disable_vblank_cb(struct drm_crtc *crtc);
 #include "mtk_drm_arr.h"
 #include "mtk_drm_drv.h"
 #include "mtk_drm_crtc.h"
+
+/* ares: dump the DISP crossbar registers that route
+ * DITHER0 -> PQ0_SOUT -> RDMA4 -> DSC_WRAP0 -> DSI0.
+ * If they do not match 4.19 the DSI ships uncompressed pixels while the panel
+ * decodes them as DSC, which looks like colour noise with horizontal stripes.
+ */
+static struct mtk_drm_crtc *ares_crtc_dbg;
+
+static int ares_crossbar_get(char *buf, const struct kernel_param *kp)
+{
+	struct mtk_drm_crtc *mc = ares_crtc_dbg;
+	void __iomem *r;
+
+	if (!mc || !mc->config_regs)
+		return scnprintf(buf, PAGE_SIZE, "no crtc\n");
+	r = mc->config_regs;
+	return scnprintf(buf, PAGE_SIZE,
+		"OVL0_MOUT(0xf10)=%#x DITHER0_MOUT(0xf50)=%#x\n"
+		"PQ0_SOUT_SEL(0xff8)=%#x RDMA4_PQ0_MERGE0_SEL_IN(0xf88)=%#x\n"
+		"DSI0_DSC_WRAP_SOUT_SEL(0xf80)=%#x DSC_WRAP_SOUT_SEL(0xf48)=%#x\n"
+		"DSI0_SEL_IN(0xf54)=%#x\n",
+		readl(r + 0xf10), readl(r + 0xf50),
+		readl(r + 0xff8), readl(r + 0xf88),
+		readl(r + 0xf80), readl(r + 0xf48),
+		readl(r + 0xf54));
+}
+static const struct kernel_param_ops ares_crossbar_ops = {
+	.get = ares_crossbar_get,
+};
+module_param_cb(ares_crossbar, &ares_crossbar_ops, NULL, 0444);
+
 #include "mtk_drm_ddp.h"
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_gem.h"
@@ -3408,6 +3442,14 @@ static void mtk_crtc_enable_iommu(struct mtk_drm_crtc *mtk_crtc,
 
 	for_each_comp_in_all_crtc_mode(comp, mtk_crtc, i, j, p_mode)
 		mtk_ddp_comp_iommu_enable(comp, handle);
+	/*
+	 * ares: the walk above yields nothing in this port, so no display port
+	 * ever had its LARB IOMMU enable set and the display kept reading
+	 * physical addresses - client buffers live above 4 GB and came out as
+	 * garbage.  Walk the path that actually carries the frame as well.
+	 */
+	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
+		mtk_ddp_comp_iommu_enable(comp, handle);
 	if (mtk_crtc->is_dual_pipe) {
 		for_each_comp_in_dual_pipe(comp, mtk_crtc, i, j)
 			mtk_ddp_comp_iommu_enable(comp, handle);
@@ -3720,6 +3762,18 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc)
 		plane_state = to_mtk_plane_state(plane->state);
 		if ((plane_state->pending.config) == false)
 			continue;
+
+		if (i == 0) {
+			static int ares_dc;
+
+			if (ares_dc++ < 200)
+				pr_err("ares: ddpcfg i=%d st=%px en=%d cfg=%d vis=%d addr=%#llx\n",
+				       i, plane_state,
+				       plane_state->pending.enable,
+				       plane_state->pending.config,
+				       plane->state->visible,
+				       (unsigned long long)plane_state->pending.addr);
+		}
 
 		mtk_ddp_comp_layer_config(comp, i, plane_state, cmdq_handle);
 
@@ -4450,6 +4504,17 @@ void mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc)
 		struct mtk_plane_state *plane_state;
 
 		plane_state = to_mtk_plane_state(plane->state);
+		/*
+		 * ares: mtk_drm_crtc_suspend() zeroes pending.enable through
+		 * mtk_crtc_disable_plane_setting(), and nothing puts it back
+		 * before this restore runs.  Re-programming the OVL with that
+		 * stale zero is what leaves the panel black after every
+		 * disable/enable cycle, so follow the DRM plane state again.
+		 */
+		if (!plane_state->pending.enable &&
+		    (plane_state->ares_last_enable ||
+		     (plane_state->base.visible && plane_state->base.fb)))
+			plane_state->pending.enable = true;
 		if (i >= OVL_PHY_LAYER_NR && !plane_state->comp_state.comp_id)
 			continue;
 		if (plane_state->comp_state.comp_id)
@@ -4531,6 +4596,18 @@ void mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc)
 	cmdq_pkt_flush(cmdq_handle);
 	ARES_MARK("ARESDBG restore: flush_async done\n");
 }
+/*
+ * ares: every CRTC suspend used to zero pending.enable for all physical layers,
+ * and the enable/restore path that follows ~2 s later then programmed the OVL
+ * with the layer turned off - the panel stayed black even though the plane still
+ * carried a valid framebuffer (SRC_CON read back as 0x100 over 10M samples).
+ * The DRM plane state is blanked at that point too, so the intent cannot be
+ * re-derived; keep it instead.  Off = the old behaviour.
+ */
+static bool ares_keep_layer_state = true;
+module_param(ares_keep_layer_state, bool, 0644);
+MODULE_PARM_DESC(ares_keep_layer_state, "Do not clear the layer enable intent on CRTC suspend");
+
 static void mtk_crtc_disable_plane_setting(struct mtk_drm_crtc *mtk_crtc)
 {
 	unsigned int i;
@@ -4541,7 +4618,12 @@ static void mtk_crtc_disable_plane_setting(struct mtk_drm_crtc *mtk_crtc)
 			= to_mtk_plane_state(plane->state);
 
 		if (i < OVL_PHY_LAYER_NR || plane_state->comp_state.comp_id) {
-			plane_state->pending.enable = 0;
+			if (ares_keep_layer_state)
+				ARES_MARK("ARESKEEP: comp=%u enable=%u\n",
+					  plane_state->comp_state.comp_id,
+					  plane_state->pending.enable);
+			else
+				plane_state->pending.enable = 0;
 		}
 	}
 }
@@ -5033,6 +5115,13 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 				&en);
 		ARES_MARK("ARESDBG en: set mmclk done\n");
 	}
+
+	/*
+	 * ares: the MM-QoS vote never reaches the OVL through the PMQOS_SET_BW
+	 * io_cmd on this port, so claim the display bandwidth here: 1080x2400
+	 * at 4 bytes per pixel and 60 Hz, doubled for blending.
+	 */
+	ares_mmqos_vote_all(1080 * 2400 * 4 * 60 * 2 / 1000);
 #ifndef CONFIG_FPGA_EARLY_PORTING
 	/* 1. power on mtcmos */
 	mtk_drm_top_clk_prepare_enable(crtc->dev);
@@ -7023,6 +7112,19 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 	if (pending_planes)
 		mtk_crtc->pending_planes = true;
 
+	{
+		static int ares_fl;
+		struct mtk_plane_state *p0 =
+			to_mtk_plane_state(mtk_crtc->planes[0].base.state);
+
+		if (ares_fl++ < 200)
+			pr_err("ares: flush i=%d dirty=%d cfg=%d en=%d vis=%d pending_planes=%d mask=%#x\n",
+			       0, p0->pending.dirty, p0->pending.config,
+			       p0->pending.enable,
+			       mtk_crtc->planes[0].base.state->visible,
+			       mtk_crtc->pending_planes, pending_planes);
+	}
+
 	if (!ares_skip_flush_extras &&
 	    mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_HBM)) {
 		bool hbm_en = false;
@@ -7091,7 +7193,7 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		}
 	}
 
-	if ((priv->data->shadow_register) == true || ares_force_ddp_config) {
+	if ((priv->data->shadow_register) == true) {
 		mtk_disp_mutex_acquire(mtk_crtc->mutex[0]);
 		mtk_crtc_ddp_config(crtc);
 		mtk_disp_mutex_release(mtk_crtc->mutex[0]);
@@ -8046,6 +8148,7 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 	mutex_init(&mtk_crtc->lock);
 	mutex_init(&mtk_crtc->cwb_lock);
 	mtk_crtc->config_regs = priv->config_regs;
+	ares_crtc_dbg = mtk_crtc;
 	mtk_crtc->config_regs_pa = priv->config_regs_pa;
 	mtk_crtc->mmsys_reg_data = priv->reg_data;
 	mtk_crtc->path_data = path_data;

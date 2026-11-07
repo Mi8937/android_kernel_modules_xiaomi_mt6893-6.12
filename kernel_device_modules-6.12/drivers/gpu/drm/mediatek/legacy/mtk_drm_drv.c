@@ -107,6 +107,7 @@ static void ares_cmdq_mbox_enable_all(struct drm_device *drm)
  * with recognisable colour bars to prove the DSI/DDP path actually reaches the
  * panel.  Writes all three frames used by the triple-buffer layout.
  */
+static struct drm_device *ares_drm_dev;
 static bool ares_fill_pattern;   /* debug colour bars: off, they flashed green at boot */
 
 
@@ -120,8 +121,9 @@ static void ares_fill_fb_pattern(struct drm_device *drm)
 	u32 *buf;
 	unsigned int w = 1088, h = 2400;
 	unsigned int x, y, f;
-	static const u32 colors[4] = {
-		0x00ff0000, 0x0000ff00, 0x000000ff, 0x00ffffff
+	static const u32 colors[8] = {
+		0x00ff0000, 0x0000ff00, 0x000000ff, 0x00ffffff,
+		0x00ffff00, 0x0000ffff, 0x00ff00ff, 0x00000000
 	};
 
 	if (!ares_fill_pattern)
@@ -144,14 +146,13 @@ static void ares_fill_fb_pattern(struct drm_device *drm)
 			u32 *line = frame + (size_t)y * w;
 
 			/*
-			 * Content probe: paint solid red instead of colour bars.
-			 * If the panel keeps showing the very same noise no matter
-			 * what we put in the framebuffer, the stream it decodes is
-			 * not ours; if the picture changes, our data does arrive
-			 * and the remaining problem is format/slicing.
+			 * ares: eight vertical bars (R G B W Y C M K).  A clean
+			 * picture proves the whole OVL->DSC->DSI->panel path; a
+			 * shifted or wrong-coloured picture points at geometry or
+			 * format, noise points at the DSC bitstream.
 			 */
 			for (x = 0; x < w; x++)
-				line[x] = 0x0000ff00;
+				line[x] = colors[(x * 8) / w];
 		}
 	}
 	wmb();
@@ -310,6 +311,25 @@ out:
 	drm_modeset_acquire_fini(&ctx);
 	pr_err("ARESDBG force_modeset: ret=%d\n", ret);
 }
+
+/*
+ * ares: run the colour-bar modeset on demand.  Lets the panel show a known
+ * image with Android out of the picture, so a bad picture can be blamed on the
+ * display path and a good one on the framework.
+ */
+static int ares_modeset_now_set(const char *val, const struct kernel_param *kp)
+{
+	if (!ares_drm_dev)
+		return -ENODEV;
+
+	ares_fill_pattern = true;
+	ares_do_force_modeset(ares_drm_dev);
+	return 0;
+}
+static const struct kernel_param_ops ares_modeset_now_ops = {
+	.set = ares_modeset_now_set,
+};
+module_param_cb(ares_modeset_now, &ares_modeset_now_ops, NULL, 0200);
 
 static int mtk_drm_bind(struct device *dev)
 {
@@ -3515,6 +3535,7 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	if (ret)
 		goto err_kms_helper_poll_fini;
 
+	ares_drm_dev = drm;
 	if (ares_force_modeset)
 		ares_do_force_modeset(drm);
 

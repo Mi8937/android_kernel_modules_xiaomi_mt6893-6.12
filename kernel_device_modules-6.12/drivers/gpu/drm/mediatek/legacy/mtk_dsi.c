@@ -57,6 +57,29 @@
  * 4.19 only pulled it in from the MT6382 block. */
 #include "mtk_dsi.h"
 
+/*
+ * ares: command-mode vsync accounting - te_rdy counts the TE_RDY interrupts,
+ * te_armed those seen while the driver is armed to deliver vsync, vblank_call
+ * the times mtk_crtc_vblank_irq() was really reached.
+ */
+static unsigned long ares_te_rdy_cnt;
+static unsigned long ares_te_armed_cnt;
+static unsigned long ares_vblank_call_cnt;
+static unsigned long ares_vblank_en_off_cnt;
+
+static int ares_vblank_stat_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE,
+			 "te_rdy=%lu te_armed=%lu vblank_call=%lu vblank_en_off=%lu\n",
+			 ares_te_rdy_cnt, ares_te_armed_cnt,
+			 ares_vblank_call_cnt, ares_vblank_en_off_cnt);
+}
+
+static const struct kernel_param_ops ares_vblank_stat_ops = {
+	.get = ares_vblank_stat_get,
+};
+module_param_cb(ares_vblank_stat, &ares_vblank_stat_ops, NULL, 0444);
+
 /* bring-up: always run the full DSI output init, even if output_en is set */
 /*
  * GCE polls a *physical* address (6.12 ABI); the 4.19 port passes an iomap'd
@@ -127,22 +150,53 @@ static void ares_dsi_watch_fn(struct work_struct *work)
 	if (dsi->ddp_comp.mtk_crtc) {
 		struct mtk_drm_crtc *mc = dsi->ddp_comp.mtk_crtc;
 		struct mtk_crtc_ddp_ctx *dc = &mc->ddp_ctx[mc->ddp_mode];
-		int n = dc->ddp_comp_nr[DDP_FIRST_PATH], i;
+		int p, i;
 
-		ARES_MARK("ARESCOMP: path comps=%d enabled=%d\n", n, mc->enabled);
-		for (i = 0; i < n && i < 24; i++) {
-			struct mtk_ddp_comp *c = dc->ddp_comp[DDP_FIRST_PATH][i];
+		/* ares: walk every slot - the DSC is an addon, not first-path */
+		for (p = 0; p < DDP_PATH_NR; p++) {
+			int n = dc->ddp_comp_nr[p];
 
-			if (!c)
+			if (!n)
 				continue;
-			if (!c->regs) {
-				ARES_MARK("ARESCOMP[%d]: id=%d (no regs)\n", i, c->id);
-				continue;
+			ARES_MARK("ARESCOMP: path%d comps=%d enabled=%d\n",
+				  p, n, mc->enabled);
+			for (i = 0; i < n && i < 24; i++) {
+				struct mtk_ddp_comp *c = dc->ddp_comp[p][i];
+
+				if (!c)
+					continue;
+				if (!c->regs) {
+					ARES_MARK("ARESCOMP[p%d][%d]: id=%d (no regs)\n",
+						  p, i, c->id);
+					continue;
+				}
+				ARES_MARK("ARESCOMP[p%d][%d]: id=%d r00=%#x r04=%#x r0c=%#x r10=%#x r44=%#x\n",
+					  p, i, c->id, readl(c->regs),
+					  readl(c->regs + 4), readl(c->regs + 0x0c),
+					  readl(c->regs + 0x10), readl(c->regs + 0x44));
 			}
-			ARES_MARK("ARESCOMP[%d]: id=%d r00=%#x r04=%#x r0c=%#x r10=%#x r44=%#x\n",
-				  i, c->id, readl(c->regs), readl(c->regs + 4),
-				  readl(c->regs + 0x0c), readl(c->regs + 0x10),
-				  readl(c->regs + 0x44));
+		}
+	}
+
+	{
+		struct mtk_drm_crtc *crtc = dsi->ddp_comp.mtk_crtc;
+		struct mtk_drm_private *priv = (crtc && crtc->base.dev) ?
+			crtc->base.dev->dev_private : NULL;
+		struct mtk_ddp_comp *dsc = priv ?
+			priv->ddp_comp[DDP_COMPONENT_DSC0] : NULL;
+
+		if (dsc && dsc->regs) {
+			int i;
+
+			ARES_MARK("ARESDSC: CON=%#x CFG=%#x SLICEW=%#x SLICEH=%#x\n",
+				  readl(dsc->regs + 0x00), readl(dsc->regs + 0x34),
+				  readl(dsc->regs + 0x20), readl(dsc->regs + 0x24));
+			for (i = 0; i < 20; i++)
+				ARES_MARK("ARESDSC[%d]=%#x\n", i,
+					  readl(dsc->regs + 0x80 + i * 4));
+		} else {
+			ARES_MARK("ARESDSC: comp missing (priv=%px dsc=%px)\n",
+				  priv, dsc);
 		}
 	}
 
@@ -1973,6 +2027,11 @@ static irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 		if (status & TE_RDY_INT_FLAG) {
 			struct mtk_drm_private *priv = NULL;
 
+			ares_te_rdy_cnt++;
+			if (dsi->ddp_comp.mtk_crtc &&
+			    dsi->ddp_comp.mtk_crtc->vblank_en)
+				ares_te_armed_cnt++;
+
 			if (dsi->ddp_comp.id == DDP_COMPONENT_DSI0) {
 				unsigned long long ext_te_time = sched_clock();
 
@@ -2006,8 +2065,12 @@ static irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 					}
 					te_cnt++;
 				} else {
-					if (mtk_crtc->vblank_en)
+					if (mtk_crtc->vblank_en) {
+						ares_vblank_call_cnt++;
 						mtk_crtc_vblank_irq(&mtk_crtc->base);
+					} else {
+						ares_vblank_en_off_cnt++;
+					}
 					if (doze_enabled) {
 						atomic_set(&mtk_crtc->pf_event, 1);
 						wake_up_interruptible(&mtk_crtc->present_fence_wq);
