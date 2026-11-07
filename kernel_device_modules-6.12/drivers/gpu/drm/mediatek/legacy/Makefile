@@ -54,7 +54,8 @@ mediatek-drm-legacy-y := \
 	mtk_drm_arr.o \
 	mtk_drm_helper.o \
 	legacy_port_stubs.o \
-	legacy_trace.o
+	legacy_trace.o \
+	mtk_thermal_compat.o
 
 obj-$(CONFIG_DRM_MEDIATEK_LEGACY_VENDOR) += mediatek-drm-legacy.o
 

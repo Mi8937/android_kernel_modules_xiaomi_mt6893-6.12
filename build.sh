@@ -582,6 +582,11 @@ config() {
         -e 's|^CONFIG_PINCTRL_MT6991=m|# CONFIG_PINCTRL_MT6991 is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
+        # The vendor thermal HAL needs the LVTS sensor driver; without
+        # MTK_THERMAL there are zero thermal zones, the HAL aborts on
+        # 'ThermalHAL could not be initialized properly' and SystemServer
+        # blocks in HardwarePropertiesManagerService, stalling the boot.
+        -e 's|^# CONFIG_MTK_THERMAL is not set|CONFIG_MTK_THERMAL=y|'
     )
     # optional console= for bringup (MTK UART); empty by default
     if [ -n "$CONSOLE_APPEND" ]; then
@@ -618,7 +623,7 @@ config() {
     run_step cfg2 body_cfg2
     sed -i "s|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY=\"$M/certs/mtk_signing_key.pem\"|" "$OUT/.config"
 
-    # ares: embed the Mali Valhall WA blob exactly like 4.19 does.
+    # Embed the Mali Valhall WA blob exactly like 4.19 does.
     # 4.19 sets CONFIG_EXTRA_FIRMWARE="valhall-1691526.wa" (DIR="firmware") and
     # links the blob into the image, so kbase loads it from the kernel itself.
     # 6.12 ships CONFIG_EXTRA_FIRMWARE="" and the file is absent from
@@ -630,6 +635,24 @@ config() {
     grep -q '^CONFIG_EXTRA_FIRMWARE_DIR=' "$OUT/.config" || \
         echo 'CONFIG_EXTRA_FIRMWARE_DIR="firmware"' >> "$OUT/.config"
     sed -i 's|^CONFIG_EXTRA_FIRMWARE=.*|CONFIG_EXTRA_FIRMWARE="valhall-1691526.wa"|' "$OUT/.config"
+
+    set_cfg() {
+        local k="$1" v="$2" f="$OUT/.config"
+        if grep -q "^# ${k} is not set" "$f"; then
+            sed -i "s|^# ${k} is not set|${k}=${v}|" "$f"
+        elif grep -q "^${k}=" "$f"; then
+            sed -i "s|^${k}=.*|${k}=${v}|" "$f"
+        else
+            echo "${k}=${v}" >> "$f"
+        fi
+    }
+    # MTK_THERMAL is the parent switch (LVTS only appears under it), the
+    # LVTS driver supplies the sensors, and MTK_THERMAL_INTERFACE is the
+    # userspace daemon channel the vendor thermal HAL talks over (its socket
+    # otherwise fails with "Protocol not supported").
+    set_cfg CONFIG_MTK_THERMAL y
+    set_cfg CONFIG_MTK_LVTS_THERMAL y
+    set_cfg CONFIG_MTK_THERMAL_INTERFACE m
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert
