@@ -34,6 +34,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/thermal.h>
+#include <linux/workqueue.h>
 
 #define N_ZONES		4
 #define N_COOLERS	88
@@ -180,6 +181,32 @@ static const struct thermal_cooling_device_ops compat_cool_ops = {
 	.set_cur_state = compat_cool_set,
 };
 
+static void thermal_compat_verify(struct work_struct *work)
+{
+	int i;
+
+	for (i = 0; i < N_ZONES; i++) {
+		struct thermal_zone_device *tz;
+
+		int t = 0;
+
+		tz = thermal_zone_get_zone_by_name(zone_names[i]);
+		if (IS_ERR(tz)) {
+			pr_info("thermal-compat: verify %s -> not found (%ld)\n",
+				zone_names[i], PTR_ERR(tz));
+			continue;
+		}
+		if (thermal_zone_get_temp(tz, &t))
+			pr_info("thermal-compat: verify %s -> found, temp unreadable\n",
+				zone_names[i]);
+		else
+			pr_info("thermal-compat: verify %s -> found, temp %d\n",
+				zone_names[i], t);
+	}
+}
+
+static DECLARE_DELAYED_WORK(thermal_compat_work, thermal_compat_verify);
+
 static int __init thermal_compat_init(void)
 {
 	int i, nz = 0, nc = 0;
@@ -212,12 +239,16 @@ static int __init thermal_compat_init(void)
 
 	pr_info("thermal-compat: %d/%d zones, %d/%d coolers\n",
 		nz, N_ZONES, nc, N_COOLERS);
+
+	schedule_delayed_work(&thermal_compat_work, 20 * HZ);
 	return nz ? 0 : -ENODEV;
 }
 
 static void __exit thermal_compat_exit(void)
 {
 	int i;
+
+	cancel_delayed_work_sync(&thermal_compat_work);
 
 	for (i = 0; i < N_ZONES; i++)
 		if (zones[i])
