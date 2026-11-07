@@ -30,6 +30,8 @@ static struct icc_path *ares_icc_hrt[DDP_COMPONENT_ID_MAX];
 static struct device *ares_icc_dev[DDP_COMPONENT_ID_MAX];
 static bool ares_icc_tried[DDP_COMPONENT_ID_MAX];
 
+static int icc_err_logged;
+
 static struct icc_path *ares_icc_get_one(struct device *dev, const char *id,
 					 const char *suffix)
 {
@@ -53,11 +55,24 @@ static struct icc_path *ares_icc_get_one(struct device *dev, const char *id,
 		if (n > idx)
 			p = of_icc_get_by_index(dev, idx);
 		if (!p || IS_ERR(p)) {
-			pr_err("ares: icc %s failed (%ld) n=%d\n", name,
-			       (long)PTR_ERR_OR_ZERO(p), n);
+			/*
+			 * The display components have no icc path in this DT, so
+			 * the lookup fails on every frame.  Reporting that per
+			 * frame floods the kernel log (tens of thousands of lines
+			 * per boot) and slows the whole system down; report the
+			 * first few and then stay quiet.
+			 */
+			if (icc_err_logged < 8) {
+				pr_err("ares: icc %s failed (%ld) n=%d\n", name,
+				       (long)PTR_ERR_OR_ZERO(p), n);
+				icc_err_logged++;
+			}
 			return NULL;
 		}
-		pr_err("ares: icc %s -> index %d (n=%d)\n", name, idx, n);
+		if (icc_err_logged < 8) {
+			pr_err("ares: icc %s -> index %d (n=%d)\n", name, idx, n);
+			icc_err_logged++;
+		}
 		return p;
 	}
 
@@ -130,6 +145,7 @@ static struct icc_path *ares_icc_retry(enum mtk_ddp_comp_id id, bool hrt)
  */
 void ares_mmqos_vote_all(u32 bw_kbps)
 {
+	static bool vote_logged;
 	int i, voted = 0;
 
 	for (i = 0; i < DDP_COMPONENT_ID_MAX; i++) {
@@ -160,8 +176,12 @@ void ares_mmqos_vote_all(u32 bw_kbps)
 			if (ares_icc_hrt[i])
 				h++;
 		}
-		pr_err("ares: mmqos vote %u KB/s voted=%d devs=%d qos=%d hrt=%d max=%d\n",
-		       bw_kbps, voted, d, q, h, DDP_COMPONENT_ID_MAX);
+		/* one-shot: this runs on every commit */
+		if (!vote_logged) {
+			pr_info("ares: mmqos vote %u KB/s voted=%d devs=%d qos=%d hrt=%d max=%d\n",
+				bw_kbps, voted, d, q, h, DDP_COMPONENT_ID_MAX);
+			vote_logged = true;
+		}
 	}
 }
 
