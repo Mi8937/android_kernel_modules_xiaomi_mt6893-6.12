@@ -651,7 +651,8 @@ void mtk_dump_mminfra_ck(void *_priv)
 {
 	struct mtk_drm_private *priv = _priv;
 
-	if (!priv)
+	/* MT6853 has no MMINFRA clock/debug block. */
+	if (!priv || IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
 		return;
 
 	if (priv->data->mmsys_id == MMSYS_MT6989) {
@@ -1566,7 +1567,7 @@ static void mtk_ddic_send_cb(struct cmdq_cb_data data)
 int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 			bool blocking, bool queueing)
 {
-	/* xaga: mi_disp port uses the 5.10 3-arg API. 6.12 implementation is
+	/* the reference board: mi_disp port uses the 5.10 3-arg API. 6.12 implementation is
 	 * synchronous/committed; queueing is accepted for source compatibility.
 	 */
 	(void)queueing;

@@ -45,7 +45,7 @@
 #include <soc/mediatek/smi.h>
 #include "mtk_drm_fb.h"
 
-/* xaga (2026-08-15): SMI data-path self recovery. On a frame underflow
+/* the reference board (2026-08-15): SMI data-path self recovery. On a frame underflow
  * with SMI requests hung (GREQ_LAYER_CNT > threshold, seen as OVL1
  * "2048 reqs are smi hang" on the 6.12 port -> DSI buffer underrun ->
  * permanent grey screen), schedule a crtc-level recovery that re-runs
@@ -67,7 +67,7 @@ static void xaga_smi_recovery_work_fn(struct work_struct *work)
 	xaga_smi_recovery_pending = false;
 	if (!crtc || !crtc->dev)
 		return;
-	pr_err("xaga: SMI hang detected, triggering display recovery\n");
+	pr_err("the reference board: SMI hang detected, triggering display recovery\n");
 	mtk_drm_esd_recover(crtc);
 }
 
@@ -1155,7 +1155,7 @@ static irqreturn_t mtk_disp_ovl_irq_handler(int irq, void *dev_id)
 				smi_cnt = readl(ovl->regs + DISP_REG_OVL_GREQ_LAYER_CNT);
 			DDPPR_ERR("[IRQ] %s: frame underflow! %u reqs are smi hang, cnt=%d\n",
 				  mtk_dump_comp_str(ovl), smi_cnt, priv->underflow_cnt);
-			/* xaga: display data path starving (underflow). Two flavours seen
+			/* the reference board: display data path starving (underflow). Two flavours seen
 			 * on device: SMI requests hung (smi_cnt > 0, GREQ_LAYER_CNT) and
 			 * plain no-data underflow (smi_cnt == 0 but underflow_cnt climbing
 			 * fast, e.g. OVL/RDMA without frames). Either way the screen is
@@ -2802,6 +2802,23 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
 		DDPINFO("Blending: has_alpha %d pixel_blend_mode=0x%x\n",
 			state->base.fb->format->has_alpha, state->base.pixel_blend_mode);
 	}
+
+#ifdef CONFIG_DRM_MEDIATEK_HWC_COMPAT
+	if (state->vendor_legacy_blend) {
+		/* Restore the actual 4.14 OVL inputs, not just property names. */
+		alpha_con = pending->prop_val[PLANE_PROP_HWC_ALPHA_CON];
+		if (alpha == 0xff &&
+		    (fmt == DRM_FORMAT_RGBX8888 || fmt == DRM_FORMAT_BGRX8888 ||
+		     fmt == DRM_FORMAT_XRGB8888 || fmt == DRM_FORMAT_XBGR8888))
+			alpha_con = 0;
+		modifier = pending->modifier & MTK_FMT_PREMULTIPLIED;
+		/* Legacy OVL leaves CONST_BLD clear and selects premultiplication
+		 * using the framebuffer's MTK modifier, independently of bit 8.
+		 */
+		pixel_blend_mode = modifier ? DRM_MODE_BLEND_PREMULTI :
+					     DRM_MODE_BLEND_COVERAGE;
+	}
+#endif
 
 	if (pixel_blend_mode == DRM_MODE_BLEND_PREMULTI)
 		modifier |= MTK_FMT_PREMULTIPLIED;

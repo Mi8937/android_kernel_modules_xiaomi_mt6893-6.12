@@ -652,11 +652,11 @@ config() {
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert
-    if ! grep -q '^CONFIG_ARES_PLATFORM=y' "$OUT/.config"; then
-        { echo "CONFIG_ARES_PLATFORM is missing from $OUT/.config after merge."
-          echo "check that vendor/ares.config sets CONFIG_ARES_PLATFORM=y and that"
+    if ! grep -q '^CONFIG_MTK_BOARD_MT6893=y' "$OUT/.config"; then
+        { echo "CONFIG_MTK_BOARD_MT6893 is missing from $OUT/.config after merge."
+          echo "check that vendor/ares.config sets CONFIG_MTK_BOARD_MT6893=y and that"
           echo "drivers/soc/mediatek/Kconfig defines it."
-          grep -n 'ARES_PLATFORM' "$M/arch/arm64/configs/vendor/ares.config" || true
+          grep -n 'MTK_BOARD_MT6893' "$M/arch/arm64/configs/vendor/ares.config" || true
         } >>"$CUR_LOG" 2>&1
         dump_log "$CUR_LOG" cfg_assert 1; exit 1
     fi
@@ -688,7 +688,7 @@ config() {
     else
         log_raw "BTF: disabled (--no-btf)"
     fi
-    log_raw "ares platform switch: $(grep '^CONFIG_ARES_PLATFORM=' "$OUT/.config")"
+    log_raw "platform switch: $(grep '^CONFIG_MTK_BOARD_MT6893=' "$OUT/.config")"
     log_raw "config asserts passed (log: $CUR_LOG)"
 }
 
@@ -834,11 +834,10 @@ body_stage() {
     find "$MODDIR" -name '*.ko' -exec "$LLVM_PREFIX/bin/llvm-strip" --strip-debug {} +
     echo "modules staged: $(find "$MODDIR" -maxdepth 1 -name '*.ko' | wc -l) x .ko, $(du -sh "$MODDIR" | cut -f1)"
 
-    # ares: prune the module set BEFORE depmod runs, so that modules.alias /
-    #       modules.dep / modules.load come out exactly like the vendor image
-    #       instead of being patched afterwards.
-    rm -f "$MODDIR/mediatek-drm.ko"
-    # ares: make sure the TEE trio is staged before depmod, so the metadata and
+    # Prune the module set BEFORE depmod runs, so that modules.alias /
+    # modules.dep / modules.load come out exactly like the vendor image
+    # instead of being patched afterwards.
+    # Make sure the TEE trio is staged before depmod, so the metadata and
     #       the load order see them.  tee.ko lives in the kernel tree, the other
     #       two in the module tree.
     [ -f "$OUT/drivers/tee/tee.ko" ] && cp -f "$OUT/drivers/tee/tee.ko" "$MODDIR/tee.ko"
@@ -968,15 +967,6 @@ PYEOF
     for f in modules.dep modules.alias modules.softdep modules.symbols modules.load modules.load.recovery; do
         [ -f "$MODDIR/$f" ] && cp -f "$MODDIR/$f" "$BOOT_DIR/ramdisk/lib/modules/" || true
     done
-    # ares: mediatek_v2's mediatek-drm.ko must never be shipped - it comes from
-    # the v2 build, fails to load here ("Exec format error"), and is not used by
-    # the legacy pipeline, yet it used to take mediatek-drm-legacy's slot.
-    rm -f "$MODDIR/mediatek-drm.ko" "$BOOT_DIR/ramdisk/lib/modules/mediatek-drm.ko"
-    for _f in modules.load modules.load.recovery modules.dep; do
-        for _d in "$MODDIR" "$BOOT_DIR/ramdisk/lib/modules"; do
-            [ -f "$_d/$_f" ] && sed -i -e '/^mediatek-drm$/d' -e '/^mediatek-drm\.ko:/d' "$_d/$_f"
-        done
-    done
     
     # ares: usb_dp_selector.ko cannot load (mtk_dp symbols are missing), so keep
     #       it out of the load lists but leave modules.dep/.alias alone - the
@@ -1002,7 +992,7 @@ if len(tee) == 3:
         lines = [l.strip() for l in io.open(p) if l.strip()]
         lines = [l for l in lines if (l[:-3] if l.endswith(".ko") else l) not in ("mtk_boot", "tee", "optee")]
         try:
-            i = lines.index("mediatek-drm-legacy")
+            i = lines.index("mediatek-drm")
         except ValueError:
             i = len(lines)
         lines[i:i] = tee

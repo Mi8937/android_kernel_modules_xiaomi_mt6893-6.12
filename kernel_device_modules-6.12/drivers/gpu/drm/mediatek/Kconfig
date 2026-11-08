@@ -23,16 +23,16 @@ config DEVICE_MODULES_DRM_MEDIATEK
 	  This driver provides kernel mode setting and
 	  buffer management to userspace.
 
-config MTK_DRE30_SUPPORT
-	bool "Enable the MTK DRE30 (DMDP_AAL0) display block"
-	default y
+config DRM_MEDIATEK_HWC_COMPAT
+	bool "Publish the legacy HWC property names on the DRM objects"
+	depends on DEVICE_MODULES_DRM_MEDIATEK
 	help
-	  The mt6893 display chain runs OVL -> RDMA -> COLOR -> CCORR ->
-	  DMDP_AAL0 -> AAL -> GAMMA -> POSTMASK -> DITHER -> DSI.  The
-	  DRE30 block in the middle is only programmed, and only added to
-	  mt6885_mtk_ddp_main[], when this is enabled.  4.19's
-	  ares_defconfig sets it; without it the block is left
-	  unconfigured in the middle of the pipeline.
+	  The vendor HWC looks up a set of legacy property names on the crtc
+	  and on the planes (ICON_ENABLE, ENROLL_ENABLE, SKIP_CONFIG,
+	  ALPHA_CON and PLANE_ALPHA) even when the underlying features are
+	  disabled.  With this option those names are published, and they can
+	  only be set to the disabled value; writing an enabling value fails
+	  validation.
 
 config DRM_MEDIATEK_CEC
 	tristate "DRM CEC Support for Mediatek SoCs"
@@ -78,6 +78,3 @@ source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/mediatek_v2/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/mml/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/dummy_drm/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/dpc/Kconfig"
-
-
-source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/legacy/Kconfig"
