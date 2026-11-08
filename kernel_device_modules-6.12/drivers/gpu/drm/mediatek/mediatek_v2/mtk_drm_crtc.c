@@ -153,6 +153,14 @@ static struct mtk_drm_property mtk_crtc_property[CRTC_PROP_MAX] = {
 	{DRM_MODE_PROP_ATOMIC, "DBI_COUNT_BLOCK_H", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "DBI_COUNT_BLOCK_V", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "DBI_COUNT_FENCE_IDX", 0, ULONG_MAX, 0},
+#ifdef CONFIG_DRM_MEDIATEK_HWC_COMPAT
+	/* The vendor HWC requires these names even with the features disabled.
+	 * Only the disabled value is supported; enabling must fail validation.
+	 */
+	{DRM_MODE_PROP_ATOMIC, "ICON_ENABLE", 0, 0, 0},
+	{DRM_MODE_PROP_ATOMIC, "ENROLL_ENABLE", 0, 0, 0},
+	{DRM_MODE_PROP_ATOMIC, "SKIP_CONFIG", 0, 0, 0},
+#endif
 };
 
 static struct cmdq_pkt *sb_cmdq_handle;
@@ -468,7 +476,8 @@ unsigned int mtk_drm_crtc_check_ovl_status(struct drm_crtc *crtc, struct mtk_cmd
 
 				if (unlikely(!called)) {
 					called = true;
-					mtk_smi_dbg_dump_for_disp();
+					if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
+						mtk_smi_dbg_dump_for_disp();
 				}
 			}
 		}
@@ -2876,6 +2885,12 @@ static int mtk_drm_crtc_set_property(struct drm_crtc *crtc,
 
 	for (i = 0; i < CRTC_PROP_MAX; i++) {
 		if (private->crtc_property[index][i] == property) {
+#ifdef CONFIG_DRM_MEDIATEK_HWC_COMPAT
+			if ((i == CRTC_PROP_HWC_ICON_ENABLE ||
+			     i == CRTC_PROP_HWC_ENROLL_ENABLE ||
+			     i == CRTC_PROP_HWC_SKIP_CONFIG) && val)
+				return -EOPNOTSUPP;
+#endif
 			crtc_state->prop_val[i] = val;
 			DDPINFO("crtc:%d set property:%s %llu\n",
 					index, property->name,
@@ -7587,7 +7602,8 @@ static void mtk_crtc_update_hrt_state(struct drm_crtc *crtc,
 				/* Re-enable mminfra funnel */
 				mtk_dbgtp_set_mminfra_funnel(true);
 				/* When dump finished, release stop, let other could trigger start */
-				mtk_set_mmmc_rg(2, 3, 0x18, 0x1, 0xffff);
+				if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
+					mtk_set_mmmc_rg(2, 3, 0x18, 0x1, 0xffff);
 			}
 			/* Re-enable trace funnel */
 			mtk_dbgtp_set_trace_top_funnel(true);
@@ -9492,12 +9508,14 @@ static int _mtk_crtc_cmdq_smi_info_dump(void *data)
 		if (ret < 0)
 			DDPPR_ERR("wait %s fail, ret=%d\n", __func__, ret);
 
-		mmdvfs_stop_record();
-		mmqos_stop_record();
-
-		mtk_smi_dbg_hang_detect("disp_underrun");
-		mmqos_hrt_dump();
-		mmdvfs_debug_status_dump(NULL);
+		/* These vendor debug providers are not configured on vendor. */
+		if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT)) {
+			mmdvfs_stop_record();
+			mmqos_stop_record();
+			mtk_smi_dbg_hang_detect("disp_underrun");
+			mmqos_hrt_dump();
+			mmdvfs_debug_status_dump(NULL);
+		}
 		if (vdisp_func.analysis)
 			vdisp_func.analysis();
 		atomic_set(&mtk_crtc->smi_info_dump_event, 0);
@@ -11869,7 +11887,7 @@ static void ddp_cmdq_cb_blocking(struct mtk_cmdq_cb_data *cb_data)
 	}
 
 	use_frame_submit =
-		mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_FRAME_SUBMIT) &&
+		mtk_drm_helper_get_opt(private->helper_opt, MTK_DRM_OPT_FRAME_SUBMIT) &&
 		drm_crtc_index(crtc) == 0;
 
 	if (use_frame_submit) {
@@ -16678,6 +16696,9 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 		mtk_dbgtp_update(priv);
 
 	mtk_drm_crtc_enable(crtc, false);
+	if (priv->data->mmsys_id == MMSYS_MT6853 && output_comp &&
+	    mtk_ddp_comp_get_type(output_comp->id) == MTK_DSI)
+		mtk_dsi_dump_state(output_comp, "vendor atomic resume complete");
 	CRTC_MMP_EVENT_END((int) index, resume,
 			mtk_crtc->enabled, 0);
 }
@@ -16975,13 +16996,8 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 	cfg.h = crtc->mode.vdisplay;
 	cfg.bpc = mtk_crtc->bpc;
 
-	if (output_comp && output_comp->id == DDP_COMPONENT_DSI0) {
-		DDPMSG("%s DSI_STATE_DGB6-9[0x%x 0x%x 0x%x 0x%x]\n", __func__,
-			readl(output_comp->regs + 0x274),
-			readl(output_comp->regs + 0x278),
-			readl(output_comp->regs + 0x27C),
-			readl(output_comp->regs + 0x280));
-	}
+	if (output_comp && output_comp->id == DDP_COMPONENT_DSI0)
+		mtk_dsi_dump_state(output_comp, "first config begin");
 
 	if (output_comp && drm_crtc_index(crtc) == 0) {
 		cfg.w = mtk_ddp_comp_io_cmd(output_comp, NULL,
@@ -17315,21 +17331,9 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 	/*store total overhead data*/
 	mtk_crtc_store_total_overhead(mtk_crtc, cfg.tile_overhead);
 
-	if (output_comp && output_comp->id == DDP_COMPONENT_DSI0) {
-		DDPMSG("%s DSI_STATE_DGB6-9[0x%x 0x%x 0x%x 0x%x]\n", __func__,
-			readl(output_comp->regs + 0x274),
-			readl(output_comp->regs + 0x278),
-			readl(output_comp->regs + 0x27C),
-			readl(output_comp->regs + 0x280));
-
-		DDPMSG("%s DSI DEBUG log [0x%x 0x%x 0x%x 0x%x]\n", __func__,
-			readl(output_comp->regs + 0x0c),
-			readl(output_comp->regs + 0x08),
-			readl(output_comp->regs + 0x34),
-			readl(output_comp->regs + 0x400));
-	}
-
 	cmdq_pkt_flush(cmdq_handle);
+	if (output_comp && output_comp->id == DDP_COMPONENT_DSI0)
+		mtk_dsi_dump_state(output_comp, "first config flushed");
 	cmdq_pkt_destroy(cmdq_handle);
 
 	if (mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base)) {
@@ -17392,15 +17396,33 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 	/* for ap res switch */
 	mtk_crtc_divide_default_path_by_rsz(mtk_crtc);
 
+	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
+		/* vendor: align with reference (the reference board Round 20) — power on
+		 * mtcmos & init apsrc before DSI/DDP register programming.
+		 * While top_clk_ref is 0 every DSI/RDMA IRQ is dropped by
+		 * mtk_drm_top_clk_isr_get, so first_enable_ddp_config's wait
+		 * for DSI0 FRAME_DONE could never complete (test58). */
+		mtk_drm_top_clk_prepare_enable(crtc);
+
+		mtk_crtc_v_idle_apsrc_control(crtc, NULL, true, false,
+			MTK_APSRC_CRTC_DEFAULT, false);
+
+		/* prepare modules would be used in this CRTC */
+		mtk_crtc_ddp_prepare(mtk_crtc);
+
+		mtk_crtc_disable_unused_clk(crtc);
+	}
+
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (output_comp)
 		mtk_ddp_comp_io_cmd(output_comp, NULL, SET_MMCLK_BY_DATARATE, &en);
 
 	/*
-	 * xaga: modules probe after clk_disable_unused, so the LK-started DSI
+	 * the reference board: modules probe after clk_disable_unused, so the LK-started DSI
 	 * stream may already be gated by the time we get here. If probe did
 	 * not take the LK handoff (dsi->output_en false), initialize DSI now,
-	 * before mtk_crtc_first_enable_ddp_config() starts waiting for DSI0
+	 * with MTCMOS top power and clocks active, before
+	 * mtk_crtc_first_enable_ddp_config() starts waiting for DSI0
 	 * FRAME_DONE (event 313). The self pattern enabled in
 	 * mtk_preconfig_dsi_enable keeps DSI fed until the first real frame
 	 * arrives.
@@ -17444,17 +17466,6 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 	mtk_crtc_first_enable_ddp_config(mtk_crtc);
 
 	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
-		/* 4. power on mtcmos & init apsrc*/
-		mtk_drm_top_clk_prepare_enable(crtc);
-
-		mtk_crtc_v_idle_apsrc_control(crtc, NULL, true, false,
-			MTK_APSRC_CRTC_DEFAULT, false);
-
-		/* 5. prepare modules would be used in this CRTC */
-		mtk_crtc_ddp_prepare(mtk_crtc);
-
-		mtk_crtc_disable_unused_clk(crtc);
-
 		/* 6. sodi config */
 		if (priv->data->sodi_config) {
 			struct mtk_ddp_comp *comp;
@@ -17750,8 +17761,10 @@ void mtk_drm_crtc_suspend(struct drm_crtc *crtc)
 	if ((priv->data->mmsys_id == MMSYS_MT6993) &&
 			(priv->mtk_dbgtp_sta.fifo_mon_en[0]) && (index == 0)) {
 		/* Force trigger stop when suspend for fifo mon WA */
-		mtk_set_mmmc_rg(2, 3, 0x14, 0x1, 0xffff);
-		mtk_set_mmmc_rg(2, 3, 0x18, 0x1, 0xffff);
+		if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT)) {
+			mtk_set_mmmc_rg(2, 3, 0x14, 0x1, 0xffff);
+			mtk_set_mmmc_rg(2, 3, 0x18, 0x1, 0xffff);
+		}
 	}
 
 	mtk_drm_crtc_wait_blank(mtk_crtc);

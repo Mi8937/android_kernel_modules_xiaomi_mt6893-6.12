@@ -1223,6 +1223,12 @@ CONFIG_REG:
 			da_hs_exit = (da_hs_exit % 2) ? da_hs_exit : da_hs_exit + 1; //must be odd
 		}
 	}
+	/* MT6853 uses this legacy D-PHY path. Match the working 4.14
+	 * TIMECON2 setting when Linux reprograms the PHY after suspend.
+	 */
+	if (priv->data->mmsys_id == MMSYS_MT6853)
+		cont_det = 3;
+
 	dsi->data_phy_cycle = lpx + da_hs_exit + hs_prpr + hs_zero + 2;
 	value = REG_FLD_VAL(FLD_LPX, lpx)
 		| REG_FLD_VAL(FLD_HS_PREP, hs_prpr)
@@ -2941,7 +2947,7 @@ static void mtk_dsi_tx_buf_rw(struct mtk_dsi *dsi)
 			else
 				DDPMSG("%s, %d, unknown id:%d\n", __func__, __LINE__, comp->id);
 			break;
-		case MMSYS_MT6993:
+		case MMSYS_MT6993: {
 			unsigned int lane_num = 0;
 
 			/* check lane_num */
@@ -2954,6 +2960,7 @@ static void mtk_dsi_tx_buf_rw(struct mtk_dsi *dsi)
 			buf_con = REG_FLD_VAL_GET(DSI_BUF_REAL_SIZE, buf_con);
 			buf_con += 1;
 			break;
+		}
 		default:
 			break;
 		}
@@ -3482,6 +3489,18 @@ static void mtk_dsi_calc_vdo_timing(struct mtk_dsi *dsi)
 			horizontal_frontporch_byte = horizontal_frontporch_byte + dsi->lanes * 2 - total_bytes % (dsi->lanes * 2);
 		}
 	}
+	/* The MT6853 D-PHY path in 4.14 rounds each horizontal packet's
+	 * word count to four bytes. Preserve that layout when replacing
+	 * the LK timing during resume; newer DSI generations use the
+	 * unaligned/fine-tuned counts calculated above.
+	 */
+	if (ext && ext->params && !ext->params->is_cphy &&
+	    of_device_is_compatible(dsi->dev->of_node, "mediatek,mt6853-dsi")) {
+		horizontal_sync_active_byte = ALIGN_TO(horizontal_sync_active_byte, 4);
+		horizontal_backporch_byte = ALIGN_TO(horizontal_backporch_byte, 4);
+		horizontal_frontporch_byte = ALIGN_TO(horizontal_frontporch_byte, 4);
+	}
+
 	dsi->vfp = t_vfp;
 	dsi->vbp = t_vbp;
 	dsi->vsa = t_vsa;
@@ -3702,6 +3721,10 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 #ifdef DSI_SELF_PATTERN
 static void mtk_dsi_self_pattern(struct mtk_dsi *dsi)
 {
+	/* MT6853 has command payload registers here, not a pattern generator. */
+	if (IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
+		return;
+
 	writel(0x0fff0411, dsi->regs + DSI_SELF_PAT_CON0);
 	writel(0x0fff0fff, dsi->regs + DSI_SELF_PAT_CON1);
 }
@@ -4105,7 +4128,7 @@ void mtk_dsi_set_backlight(struct mtk_dsi *dsi)
 			disp_aal_notify_backlight_changed(comp, csc_bl[con_index], csc_nits[con_index], -1, 0);
 
 		comp = mtk_ddp_comp_sel_in_cur_crtc_path(mtk_crtc, MTK_DISP_CCORR, 0);
-		if (comp)
+		if (comp && IS_ENABLED(CONFIG_LEDS_BRIGHTNESS_CHANGED))
 			disp_ccorr_notify_backlight_changed(comp, csc_bl[con_index], csc_nits[con_index], false);
 
 		comp = mtk_ddp_comp_sel_in_cur_crtc_path(mtk_crtc, MTK_DISP_GAMMA, 0);
@@ -4457,7 +4480,8 @@ irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 			/* SW tigger stop for prevent for others start again and overwrite dump */
 			if ((priv->data->mmsys_id == MMSYS_MT6993) &&
 				(priv->mtk_dbgtp_sta.fifo_mon_en[0]) && (index == 0)) {
-				mtk_set_mmmc_rg(2, 3, 0x14, 0x1, 0xffff);
+				if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
+					mtk_set_mmmc_rg(2, 3, 0x14, 0x1, 0xffff);
 				/* dump dbgtp regs */
 				mtk_dbgtp_dump();
 				/* Disable dbgtp */
@@ -4533,7 +4557,7 @@ irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 
 			/* could dump SMI register while dsi not attached to CRTC */
 #if defined(DRM_DSI_UNDERRUN_AEE)
-			if (aee_cooldown &&
+			if (!IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT) && aee_cooldown &&
 			    (!dsi->driver_data->smi_dbg_disable &&
 			    mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_DSI_UNDERRUN_AEE)))
 				mtk_smi_dbg_hang_detect("dsi-underrun");
@@ -4559,7 +4583,7 @@ irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 
 			mtk_disp_clr_debug_deteriorate();
 
-#if !IS_ENABLED(CONFIG_MTK_EMI_LEGACY)
+#if !IS_ENABLED(CONFIG_MTK_EMI_LEGACY) && !IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT)
 			mtk_emiisu_record_off();
 #endif
 
@@ -5220,6 +5244,8 @@ static void mtk_output_en_doze_switch(struct mtk_dsi *dsi)
 int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 {
 	int ret;
+	bool legacy_panel_init = of_device_is_compatible(dsi->dev->of_node,
+						       "mediatek,mt6853-dsi");
 	struct mtk_panel_ext *ext = mtk_dsi_get_panel_ext(&dsi->ddp_comp);
 	struct mtk_drm_crtc *mtk_crtc =	dsi->is_slave ?
 			dsi->master_dsi->ddp_comp.mtk_crtc : dsi->ddp_comp.mtk_crtc;
@@ -5231,7 +5257,7 @@ int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 	}
 
 	/*
-	 * xaga: the kernel is built as out-of-tree modules, so by the time DSI
+	 * the reference board: the kernel is built as out-of-tree modules, so by the time DSI
 	 * probes, clk_disable_unused has already gated the LK-started DSI stream.
 	 * If an old stream is still partially running, stop it before rewriting
 	 * timing/registers; otherwise DSI0 underruns while the panel is still
@@ -5240,6 +5266,11 @@ int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 	mtk_dsi_stop(dsi);
 	if (dsi->slave_dsi)
 		mtk_dsi_stop(dsi->slave_dsi);
+	/* The MT6853 panel must receive its init table in command mode,
+	 * before the video stream and HS clock are started (as in 4.14).
+	 */
+	if (legacy_panel_init)
+		mtk_dsi_mask(dsi, DSI_MODE_CTRL(dsi->driver_data), MODE, CMD_MODE);
 
 #ifdef DSI_SELF_PATTERN
 	/* Use DSI self pattern as placeholder data until the first real frame
@@ -5268,9 +5299,11 @@ int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 				mtk_dsi_config_vdo_timing(dsi->slave_dsi);
 			mtk_dsi_config_vdo_timing(dsi);
 		}
-		mtk_dsi_set_mode(dsi);
-		if (dsi->slave_dsi)
-			mtk_dsi_set_mode(dsi->slave_dsi);
+		if (!legacy_panel_init) {
+			mtk_dsi_set_mode(dsi);
+			if (dsi->slave_dsi)
+				mtk_dsi_set_mode(dsi->slave_dsi);
+		}
 	}
 
 	mtk_dsi_cmdq_size_sel(dsi);
@@ -5282,7 +5315,7 @@ int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)
 	mtk_dsi_exit_ulps(dsi, false);
 	if (is_bdg_supported())
 		check_stopstate(NULL);
-	mtk_dsi_clk_hs_mode(dsi, 1);
+	mtk_dsi_clk_hs_mode(dsi, !legacy_panel_init);
 
 	return 0;
 }
@@ -5296,6 +5329,26 @@ void mtk_dsi_start_engine(struct mtk_dsi *dsi)
 		mtk_dsi_start(dsi->slave_dsi);
 }
 EXPORT_SYMBOL_GPL(mtk_dsi_start_engine);
+
+void mtk_dsi_dump_state(struct mtk_ddp_comp *comp, const char *stage)
+{
+	struct mtk_dsi *dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+
+	DDPMSG("%s DSI start=%#x inten=%#x intsta=%#x con=%#x mode=%#x txrx=%#x\n",
+		stage, readl(dsi->regs + DSI_START),
+		readl(dsi->regs + DSI_INTEN), readl(dsi->regs + DSI_INTSTA),
+		readl(dsi->regs + DSI_CON_CTRL(dsi->driver_data)),
+		readl(dsi->regs + DSI_MODE_CTRL(dsi->driver_data)),
+		readl(dsi->regs + DSI_TXRX_CTRL(dsi->driver_data)));
+	DDPMSG("%s DSI dbg6-9=%#x/%#x/%#x/%#x psctrl=%#x vact=%#x cmdq0=%#x\n",
+		stage, readl(dsi->regs + DSI_STATE_DBG6(dsi->driver_data)),
+		readl(dsi->regs + DSI_STATE_DBG7(dsi->driver_data)),
+		readl(dsi->regs + DSI_STATE_DBG8(dsi->driver_data)),
+		readl(dsi->regs + DSI_STATE_DBG9(dsi->driver_data)),
+		readl(dsi->regs + DSI_PSCTRL(dsi->driver_data)),
+		readl(dsi->regs + DSI_VACT_NL(dsi->driver_data)),
+		readl(dsi->regs + dsi->driver_data->reg_cmdq0_ofs));
+}
 
 /***********************Msync 2.0 function start************************/
 EXPORT_SYMBOL_GPL(mtk_preconfig_dsi_enable);
@@ -6184,6 +6237,8 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 			CRTC_MMP_MARK(0, dsi_resume, 1, 2);
 		}
 		CRTC_MMP_MARK(0, dsi_resume, 1, 3);
+		if (priv->data->mmsys_id == MMSYS_MT6853)
+			mtk_dsi_dump_state(&dsi->ddp_comp, "vendor panel init complete");
 		DDP_PROFILE("[PROFILE] %s panel init end\n", __func__);
 		mode_chg_index = mtk_crtc->mode_change_index;
 
@@ -6319,6 +6374,11 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 			mtk_dsi_mask(dsi, DSI_TXRX_CTRL(dsi->driver_data), EXT_TE_EN, EXT_TE_EN);
 		mtk_dsi_set_mode(dsi->slave_dsi);
 	}
+	if (priv->data->mmsys_id == MMSYS_MT6853) {
+		mtk_dsi_clk_hs_mode(dsi, 1);
+		if (dsi->slave_dsi)
+			mtk_dsi_clk_hs_mode(dsi->slave_dsi, 1);
+	}
 	if (is_bdg_supported()) {
 		if (get_bdg_tx_mode() != CMD_MODE) {
 			bdg_tx_set_mode(DISP_BDG_DSI0, NULL, dsi);
@@ -6393,6 +6453,8 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	dsi->pending_switch = false;
 	dsi->output_en = true;
+	if (of_machine_is_compatible("xiaomi,vendor"))
+		mtk_dsi_dump_state(&dsi->ddp_comp, "vendor DSI output enable complete");
 	dsi->doze_enabled = new_doze_state;
 
 out:
@@ -14169,6 +14231,10 @@ static void mtk_dsi_set_targetline(struct mtk_ddp_comp *comp,
 	struct mtk_drm_crtc *crtc = comp->mtk_crtc;
 	struct mtk_drm_private *priv = (crtc->base).dev->dev_private;
 
+	/* The MT6853 register map has no target-line register or interrupt. */
+	if (IS_ENABLED(CONFIG_DRM_MEDIATEK_HWC_COMPAT))
+		return;
+
 	if (priv && priv->data->mmsys_id == MMSYS_MT6993) {
 		val = REG_FLD_VAL(MT6993_TARGET_NL, (hactive * 9) / 10);
 		val1 = REG_FLD_VAL(MT6993_TARGET_NL, 1);
@@ -16660,6 +16726,7 @@ static const struct mtk_dsi_driver_data mt6873_dsi_driver_data = {
 };
 
 static const struct mtk_dsi_driver_data mt6853_dsi_driver_data = {
+	.dsi_shadow_dbg = 0x190,
 	.reg_cmdq0_ofs = 0x200,
 	.reg_cmdq1_ofs = 0x204,
 	.reg_vm_cmd_con_ofs = 0x130,
@@ -17005,7 +17072,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	/*
 	 * Read DSI state after pm_runtime_get_sync() for diagnostics only.
-	 * On xaga the values are not a reliable LK handoff indicator: they can
+	 * On the reference board the values are not a reliable LK handoff indicator: they can
 	 * read back as 0xf0084db5 in probe and then 0 during first_enable, or
 	 * vice versa. Always let mtk_drm_crtc_first_enable run the full DSI
 	 * preconfig instead of trusting the LK handoff.
@@ -17042,7 +17109,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 #ifndef CONFIG_MTK_DISP_NO_LK
 		if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 			/*
-			 * xaga: modules probe after clk_disable_unused, so the
+			 * the reference board: modules probe after clk_disable_unused, so the
 			 * LK-started DSI stream may already be gated by the time we
 			 * get here. Only take the handoff when the DSI state regs
 			 * still show a live LK stream; otherwise leave output_en
@@ -17076,7 +17143,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 					dsi->ext->is_connected =
 						panel_connection_from_atag() & BIT(alias);
 			} else {
-				DDPPR_ERR("%s xaga: LK DSI off, defer full DSI init\n",
+				DDPPR_ERR("%s the reference board: LK DSI off, defer full DSI init\n",
 					__func__);
 			}
 		}
@@ -17629,6 +17696,7 @@ static int dsi_dcs_read(struct mtk_dsi *dsi,
 	return ret;
 }
 
+#ifdef CONFIG_MI_DISP_ESD_CHECK
 static int mi_mtk_dsi_esd_read(struct mtk_ddp_comp *comp, void *handle)
 {
 	int i;
@@ -17740,6 +17808,7 @@ static int mi_mtk_dsi_esd_cmp(struct mtk_ddp_comp *comp)
 	memset(esd_ctx->esd_read_result, 0, sizeof(esd_ctx->esd_read_result));
 	return ret;
 }
+#endif
 
 int fbconfig_get_esd_check(struct mtk_dsi *dsi, uint32_t cmd,
 						uint8_t *buffer, uint32_t num)

@@ -23,6 +23,17 @@ config DEVICE_MODULES_DRM_MEDIATEK
 	  This driver provides kernel mode setting and
 	  buffer management to userspace.
 
+config DRM_MEDIATEK_HWC_COMPAT
+	bool "Publish the legacy HWC property names on the DRM objects"
+	depends on DEVICE_MODULES_DRM_MEDIATEK
+	help
+	  The vendor HWC looks up a set of legacy property names on the crtc
+	  and on the planes (ICON_ENABLE, ENROLL_ENABLE, SKIP_CONFIG,
+	  ALPHA_CON and PLANE_ALPHA) even when the underlying features are
+	  disabled.  With this option those names are published, and they can
+	  only be set to the disabled value; writing an enabling value fails
+	  validation.
+
 config DRM_MEDIATEK_CEC
 	tristate "DRM CEC Support for Mediatek SoCs"
 	help

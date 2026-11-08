@@ -1,6 +1,6 @@
 subdir-ccflags-y += -Wno-error
 
-# xaga: alps BUILD.bazel copts verbatim - MTK DRM v2 code relies on these
+# the reference board: alps BUILD.bazel copts verbatim - MTK DRM v2 code relies on these
 ccflags-y += -Wno-implicit-function-declaration
 ccflags-y += -Wno-int-conversion
 ccflags-y += -Wno-unused-but-set-parameter
@@ -186,7 +186,7 @@ obj-$(CONFIG_DRM_MEDIATEK_HDMI) += mediatek-drm-hdmi.o
 
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
-# xaga: platform module wiring (alps BUILD.bazel mediatek-drm; exports
+# the reference board: platform module wiring (alps BUILD.bazel mediatek-drm; exports
 # mtkfb_set_backlight_level / mtk_dp_* / get_panel_dead_flag etc. for
 # leds-mtk-disp / leds-mtk-pwm / usb_dp_selector / panel-l16 / nvt36672c)
 mediatek-drm-y := mtk_drm_drv.o \
@@ -273,7 +273,7 @@ endif
 
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mediatek-drm.o
 
-# xaga: independent ko (alps BUILD.bazel) - mtk_panel_ext exports
+# the reference board: independent ko (alps BUILD.bazel) - mtk_panel_ext exports
 # find_panel_ctx/mtk_panel_ext_create, mtk_sync exports mtk_sync_fence_create,
 # mtk_disp_notify exports mtk_disp_notifier_* (for panel-l16/nvt36672c)
 obj-$(CONFIG_DEVICE_MODULES_DRM_MEDIATEK) += mtk_panel_ext.o

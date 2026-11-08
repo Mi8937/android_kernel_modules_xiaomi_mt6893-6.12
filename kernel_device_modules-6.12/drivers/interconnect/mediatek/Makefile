@@ -17,13 +17,13 @@ obj-m += mmqos-common.o
 mmqos-common-y := mmqos-mtk.o mmqos-hrt.o mmqos-test.o
 mmqos-common-$(CONFIG_MTK_MMQOS_VCP) += mmqos-vcp.o mmqos-mmup.o
 
-# xaga: MT6895-only platform module -- skipped when CONFIG_ARES_PLATFORM=y
-ifneq ($(CONFIG_ARES_PLATFORM),y)
+# xaga: MT6895-only platform module -- skipped when CONFIG_MTK_BOARD_MT6893=y
+ifneq ($(CONFIG_MTK_BOARD_MT6893),y)
 obj-m += mmqos-mt6895.o
 endif
 
-# ares: MT6893-only platform module -- built only when CONFIG_ARES_PLATFORM=y
-ifeq ($(CONFIG_ARES_PLATFORM),y)
+# ares: MT6893-only platform module -- built only when CONFIG_MTK_BOARD_MT6893=y
+ifeq ($(CONFIG_MTK_BOARD_MT6893),y)
 obj-m += mmqos-mt6893.o
 endif
 
