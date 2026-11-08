@@ -648,7 +648,7 @@ config() {
     set_cfg CONFIG_MTK_LVTS_THERMAL y
     # Stamp every build so the running image is identifiable from the log:
     # the git-derived version suffix is identical for all of these builds.
-    set_cfg CONFIG_LOCALVERSION "\"-dz4b\""
+    set_cfg CONFIG_LOCALVERSION "\"-dz5\""
 
     # --- asserts: the ares switch must survive, the disables must have stuck ---
     CUR_STEP=cfg_assert

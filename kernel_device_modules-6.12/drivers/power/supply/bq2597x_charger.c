@@ -264,6 +264,8 @@ struct bq2597x {
 	int part_no;
 	int revision;
 
+	bool hw_absent;	/* chip silent on i2c: still register */
+
 	int chip_vendor;
 	int mode;
 
@@ -2629,6 +2631,7 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 	struct bq2597x *bq = NULL;
 	const struct of_device_id *match;
 	struct device_node *node = client->dev.of_node;
+	bool early_absent = false;
 	int ret = 0;
 
 	ret = i2c_smbus_read_byte_data(client, BQ2597X_REG_13);
@@ -2642,8 +2645,9 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 			}
 			ret = i2c_smbus_read_byte_data(client, BQ2597X_REG_13);
 			if (ret < 0) {
-				bq_err("No bq2597x device found!\n");
-				return -ENODEV;
+				dev_info(&client->dev,
+					 "bq2597x silent, registering without hardware\n");
+				early_absent = true;
 			}
 		}
 	}
@@ -2651,6 +2655,8 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 	bq = devm_kzalloc(&client->dev, sizeof(struct bq2597x), GFP_KERNEL);
 	if (!bq)
 		return -ENOMEM;
+
+	bq->hw_absent = early_absent;
 
 	bq->dev = &client->dev;
 
@@ -2669,8 +2675,16 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 
 	ret = bq2597x_detect_device(bq);
 	if (ret) {
-		bq_err("No bq2597x device found!\n");
-		return -ENODEV;
+		/*
+		 * Bypass: the charger IC does not answer on i2c in this
+		 * bring-up kernel.  Register the charger device anyway so
+		 * mtk_charger finds a primary charger and creates
+		 * /sys/class/power_supply/battery, which the Lineage health
+		 * HAL needs before it publishes the charging control service
+		 * that SystemServer waits for.
+		 */
+		dev_info(&client->dev, "bq2597x silent, registering without hardware\n");
+		bq->hw_absent = true;
 	}
 
 	match = of_match_node(bq2597x_charger_match_table, node);
@@ -2683,7 +2697,8 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 	if (ret)
 		return -EIO;
 
-	bq2597x_get_work_mode(bq, &bq->mode);
+	if (!bq->hw_absent)
+		bq2597x_get_work_mode(bq, &bq->mode);
 	if (bq->cfg->sc8551a_dual_standalone) {
 		if (!strcmp(bq->client->name, "bq2597x-slave"))
 			bq->mode = BQ25970_ROLE_SLAVE;
@@ -2696,18 +2711,20 @@ static int bq2597x_charger_probe(struct i2c_client *client)
 		return -EINVAL;
 	}
 
-	ret = bq2597x_init_device(bq);
-	if (ret) {
-		bq_err("Failed to init device\n");
-		return ret;
+	if (!bq->hw_absent) {
+		ret = bq2597x_init_device(bq);
+		if (ret) {
+			bq_err("Failed to init device\n");
+			return ret;
+		}
+		determine_initial_status(bq);
 	}
-	determine_initial_status(bq);
 
 	ret = bq2597x_psy_register(bq);
 	if (ret)
 		return ret;
 
-	if (client->irq) {
+	if (client->irq && !bq->hw_absent) {
 		ret = devm_request_threaded_irq(&client->dev, client->irq,
 				NULL, bq2597x_charger_interrupt,
 				IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
