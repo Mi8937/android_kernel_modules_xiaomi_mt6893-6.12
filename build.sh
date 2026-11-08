@@ -845,6 +845,22 @@ body_stage() {
         _src=$(find "$M" -name "$_m.ko" -print -quit 2>/dev/null)
         [ -n "$_src" ] && cp -f "$_src" "$MODDIR/$_m.ko"
     done
+    # 6c-bis. This tree builds every platform variant, so modules for other
+    #   silicon end up staged here.  Their clock, cmdq, devapc, pinctrl and
+    #   scpsys providers can never bind on this SoC; drop them before depmod
+    #   runs so the dependency metadata never mentions them.
+    #
+    #   The mmqos / slbc / mml / mm-monitor providers stay: shared drivers
+    #   (notably the display stack) link against symbols they export, and
+    #   removing them makes those shared modules unresolvable, which the prune
+    #   step then cascades into a display driver that is never loaded.
+    for _f in "$MODDIR"/*mt6895*.ko; do
+        case "$_f" in
+            *mmqos*|*slbc*|*mml*|*mm-monitor*) continue ;;
+        esac
+        rm -f "$_f"
+    done
+
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
     ( cd "$MODDIR"
