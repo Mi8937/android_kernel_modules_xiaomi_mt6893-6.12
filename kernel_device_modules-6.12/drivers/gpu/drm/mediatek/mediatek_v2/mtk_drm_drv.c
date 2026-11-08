@@ -10216,6 +10216,49 @@ static void mtk_drm_kms_lateinit(struct drm_device *drm)
  * LK handoff above only initializes the vendor/hardware state, so publish
  * the panel mode through a real atomic transaction before exposing DRM.
  */
+int _parse_tag_videolfb(unsigned int *vramsize, phys_addr_t *fb_base,
+			unsigned int *fps);
+
+/*
+ * The bootloader leaves the display scanning out of its own framebuffer, which
+ * lives at a physical address inside a reserved memory region.  Once this
+ * driver's IOMMU starts translating for the display larb ports that address is
+ * no longer reachable and the first atomic commit faults, so the handover
+ * frame never completes.  Map the region identically (iova == phys) to keep
+ * the address the hardware was left with valid until the driver releases it.
+ */
+static void mtk_drm_map_boot_fb(struct drm_device *drm)
+{
+	struct mtk_drm_private *priv = drm->dev_private;
+	struct iommu_domain *domain;
+	unsigned int vramsize = 0, fps = 0;
+	phys_addr_t fb_base = 0;
+	int ret;
+
+	if (!priv || !priv->dma_dev)
+		return;
+
+	if (_parse_tag_videolfb(&vramsize, &fb_base, &fps) || !fb_base || !vramsize)
+		return;
+
+	domain = iommu_get_domain_for_dev(priv->dma_dev);
+	if (!domain) {
+		dev_warn(priv->dma_dev, "boot fb: no iommu domain, skipped\n");
+		return;
+	}
+
+	ret = iommu_map(domain, (unsigned long)fb_base, fb_base, vramsize,
+			IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+	if (ret)
+		dev_warn(priv->dma_dev,
+			 "boot fb %pa size 0x%x: identity map failed: %d\n",
+			 &fb_base, vramsize, ret);
+	else
+		dev_info(priv->dma_dev,
+			 "boot fb %pa size 0x%x: identity mapped\n",
+			 &fb_base, vramsize);
+}
+
 static int vendor_drm_publish_boot_mode(struct drm_device *drm)
 {
 	struct mtk_drm_private *priv = drm->dev_private;
@@ -10297,6 +10340,7 @@ retry:
 	if (ret)
 		goto out;
 	crtc_state->active = true;
+	mtk_drm_map_boot_fb(drm);
 	ret = drm_atomic_commit(state);
 out:
 	if (ret == -EDEADLK) {
