@@ -243,6 +243,33 @@ struct charger_ops {
 	int (*cp_get_bypass_support)(struct charger_device *chg_dev, bool *enabled);
 	int (*cp_reset_check)(struct charger_device *chg_dev);
 	int (*cp_init_check)(struct charger_device *chg_dev);
+
+	/* Bring-up additions: the bq2597x driver was written against the 4.19
+	 * vendor charger_class, which carried this larger ops set.  The 6.12
+	 * framework does not call these hooks yet; they are declared so the
+	 * ported driver can register, and so the vendor interface can be filled
+	 * in without touching this header again.
+	 */
+	int (*set_bus_protection)(struct charger_device *dev, int hvdcp3_type);
+	int (*set_present)(struct charger_device *dev, bool present);
+	int (*get_present)(struct charger_device *dev, bool *present);
+	int (*set_bq_chg_done)(struct charger_device *dev, int enable);
+	int (*get_bq_chg_done)(struct charger_device *dev, int *bq_chg_done);
+	int (*set_hv_charge_enable)(struct charger_device *dev, int enable);
+	int (*get_hv_charge_enable)(struct charger_device *dev, int *hv_chg_enable);
+	int (*set_bypass_enable)(struct charger_device *dev, int bypass_en);
+	int (*get_bypass_enable)(struct charger_device *dev, int *bypass_en);
+	int (*set_chg_mode)(struct charger_device *dev, int mode);
+	int (*get_chg_mode)(struct charger_device *dev, int *mode);
+	int (*get_battery_present)(struct charger_device *dev, int *batt_pres);
+	int (*get_battery_temp)(struct charger_device *dev, int *batt_temp);
+	int (*get_bus_temp)(struct charger_device *dev, int *bus_temp);
+	int (*get_die_temp)(struct charger_device *dev, int *die_temp);
+	int (*get_alarm_status)(struct charger_device *dev, int *alarm_status);
+	int (*get_fault_status)(struct charger_device *dev, int *fault_status);
+	int (*get_reg_status)(struct charger_device *dev, int *reg_status);
+	int (*get_vbus_present)(struct charger_device *dev, int *vbus_pres);
+	int (*get_vbus_error_status)(struct charger_device *dev, int *vbus_error_status);
 };
 
 static inline void *charger_dev_get_drvdata(

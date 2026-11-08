@@ -86,3 +86,9 @@ obj-m += mt6375-charger.o
 ifeq ($(CONFIG_XM_PD_MANAGER)$(CONFIG_XM_QC_MANAGER),)
 obj-m += pmic_voter.o
 endif
+
+obj-m += bq2597x_charger.o
+
+# Ported from 4.19; the vendor code trips set-but-unused and old
+# printf formats that this tree promotes to errors.
+CFLAGS_bq2597x_charger.o := -Wno-unused-but-set-variable -Wno-format -Wno-unused-function
