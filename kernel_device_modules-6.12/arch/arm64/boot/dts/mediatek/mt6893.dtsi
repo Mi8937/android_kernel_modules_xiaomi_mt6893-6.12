@@ -7673,19 +7673,11 @@ cpus {
 				"MTK_DRM_OPT_OVL_BW_MONITOR",
 				"MTK_DRM_OPT_SHARE_SRAM";
 
-			helper-value = <0>, /*MTK_DRM_OPT_STAGE*/
+						helper-value = 				<0>, /*MTK_DRM_OPT_STAGE*/
 				<1>, /*MTK_DRM_OPT_USE_CMDQ*/
 				<1>, /*MTK_DRM_OPT_USE_M4U*/
-				/*
-				 * ares: the legacy DRM driver (mediatek/legacy) has no
-				 * MMQOS/MMDVFS helper options, so these two entries shifted
-				 * every option that follows by two: USE_PQ read back as 0
-				 * (all PQ blocks, DITHER included, were bypassed - 10 bit
-				 * DPP data fed to an 8bpc DSC, i.e. the colour noise) and
-				 * ESD_CHECK_SWITCH read back as 1 (the ESD probe then
-				 * recovered the CRTC every few seconds - the black flashes).
-				 * Keep the array in the legacy enum order.
-				 */
+				<1>, /*MTK_DRM_OPT_MMQOS_SUPPORT*/
+				<1>, /*MTK_DRM_OPT_MMDVFS_SUPPORT*/
 				<0>, /*MTK_DRM_OPT_SODI_SUPPORT*/
 				<1>, /*MTK_DRM_OPT_IDLE_MGR*/
 				<0>, /*MTK_DRM_OPT_IDLEMGR_SWTCH_DECOUPLE*/
@@ -7697,16 +7689,10 @@ cpus {
 				<0>, /*MTK_DRM_OPT_MET_LOG*/
 				<1>, /*MTK_DRM_OPT_USE_PQ*/
 				<1>, /*MTK_DRM_OPT_ESD_CHECK_RECOVERY*/
-				/*
-				 * ares: off for bring-up.  The ESD probe's CMDQ packet
-				 * times out (esd_cmdq_timeout_cb), the check reports a
-				 * failure and mtk_disp_recovery() disables/re-enables the
-				 * CRTC, which flickers the panel black.
-				 */
-				<0>, /*MTK_DRM_OPT_ESD_CHECK_SWITCH*/
+				<1>, /*MTK_DRM_OPT_ESD_CHECK_SWITCH*/
 				<1>, /*MTK_DRM_OPT_PRESENT_FENCE*/
 				<0>, /*MTK_DRM_OPT_RDMA_UNDERFLOW_AEE*/
-				<0>, /*MTK_DRM_OPT_DSI_UNDERRUN_AEE*/
+				<1>, /*MTK_DRM_OPT_DSI_UNDERRUN_AEE*/
 				<1>, /*MTK_DRM_OPT_HRT*/
 				<1>, /*MTK_DRM_OPT_HRT_MODE*/
 				<0>, /*MTK_DRM_OPT_DELAYED_TRIGGER*/
@@ -7715,7 +7701,7 @@ cpus {
 				<1>, /*MTK_DRM_OPT_RPO*/
 				<0>, /*MTK_DRM_OPT_DUAL_PIPE*/
 				<0>, /*MTK_DRM_OPT_DC_BY_HRT*/
-				<1>, /*MTK_DRM_OPT_OVL_WCG*/
+				<0>, /*MTK_DRM_OPT_OVL_WCG*/
 				<0>, /*MTK_DRM_OPT_OVL_SBCH*/
 				<1>, /*MTK_DRM_OPT_COMMIT_NO_WAIT_VBLANK*/
 				<0>, /*MTK_DRM_OPT_MET*/
@@ -7724,13 +7710,13 @@ cpus {
 				<0>, /*MTK_DRM_OPT_GAME_PQ*/
 				<0>, /*MTK_DRM_OPT_MMPATH*/
 				<0>, /*MTK_DRM_OPT_HBM*/
-				<0>, /*MTK_DRM_OPT_VDS_PATH_SWITCH*/
+				<1>, /*MTK_DRM_OPT_VDS_PATH_SWITCH*/
 				<0>, /*MTK_DRM_OPT_LAYER_REC*/
 				<1>, /*MTK_DRM_OPT_CLEAR_LAYER*/
-				<1>, /*MTK_DRM_OPT_LFR*/
+				<0>, /*MTK_DRM_OPT_LFR*/
 				<0>, /*MTK_DRM_OPT_SF_PF*/
-				<1>, /*MTK_DRM_OPT_DYN_MIPI_CHANGE*/
-				<1>, /*MTK_DRM_OPT_PRIM_DUAL_PIPE*/
+				<0>, /*MTK_DRM_OPT_DYN_MIPI_CHANGE*/
+				<0>, /*MTK_DRM_OPT_PRIM_DUAL_PIPE*/
 				<0>, /*MTK_DRM_OPT_MSYNC2_0*/
 				<0>, /*MTK_DRM_OPT_MML_PRIMARY*/
 				<0>, /*MTK_DRM_OPT_DUAL_TE*/
