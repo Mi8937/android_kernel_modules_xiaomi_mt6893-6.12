@@ -213,6 +213,7 @@ KVER="${KVER:-6.12}"                             # major.minor of the K tree
 CONSOLE_APPEND="${CONSOLE_APPEND:-}"             # e.g. console=ttyMT0,921600n1
 
 MODULES_ONLY=0
+WIFI_ONLY=0            # --wifi-only: build just the MTK connectivity / Wi-Fi KOs
 SKIP_CLEAN=1        # DEFAULT: incremental - keep $OUT and the module tree's .o/.ko
 VERBOSE=1           # DEFAULT: stream the build output live to the terminal
 DO_VENDOR=0
@@ -226,6 +227,7 @@ LOG_DIR_OPT=""
 for arg in "$@"; do
     case "$arg" in
         --modules-only) MODULES_ONLY=1 ;;
+        --wifi-only)    WIFI_ONLY=1 ;;
         --clean)        SKIP_CLEAN=0 ;;          # explicit wipe
         --clean-all)    SKIP_CLEAN=0; CLEAN_LOGS=1 ;;
         --clean-logs)   CLEAN_LOGS=1 ;;
@@ -731,6 +733,75 @@ modules() {
         dump_log "$WORK/ootmod.log" ootmod 1; exit 1
     fi
     log_raw "out-of-tree modules: $nko x .ko"
+
+    skip WIFI || wifi_modules
+}
+
+# --- connectivity / Wi-Fi (mt6893, connac2x) --------------------------------
+# The MTK Wi-Fi stack is 5 separate KOs with a fixed build order: each one's
+# Module.symvers is consumed by the next.  They live under
+# vendor/mediatek/kernel_modules/connectivity and are not reachable from
+# $M/Kbuild (that file only descends drivers/ + sound/), so each dir is built
+# as its own external module here.
+body_wifimods() {
+    local C="$M/vendor/mediatek/kernel_modules/connectivity"
+    local syms="" f dir n=0   # kernel symbols are implicit; only module symvers go here
+    [ -f "$M/Module.symvers" ] && syms="$M/Module.symvers"   # aggregate from the OOT step
+    # providers built by the in-tree/OOT steps (=m in ares.config); each one
+    # exports symbols conninfra/gen4m link against
+    for f in "$M/drivers/misc/mediatek/connectivity/Module.symvers" \
+             "$M/drivers/misc/mediatek/aee/aed/Module.symvers" \
+             "$M/drivers/misc/mediatek/mddp/Module.symvers" \
+             "$M/drivers/misc/mediatek/eccci/Module.symvers" \
+             "$M/drivers/misc/mediatek/dvfsrc/Module.symvers" \
+             "$M/drivers/misc/mediatek/power_throttling/Module.symvers" \
+             "$M/drivers/memory/mediatek/Module.symvers" \
+             "$M/drivers/gpu/drm/mediatek/mediatek_v2/Module.symvers" \
+             "$C/common/Module.symvers"; do
+        [ -f "$f" ] && syms="$syms $f"
+    done
+    wifimod() {  # wifimod <module-dir> [VAR=VALUE ...]
+        dir="$1"; shift
+        echo "### M=$dir $*"
+        make -C "$K" "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 \
+            KCONFIG_EXT_PREFIX="$M/" M="$dir" DEVICE_MODULES_PATH="$M" TOP="$M" \
+            DEVCIE_MODULES_INCLUDE="$INC" KBUILD_MODPOST_WARN=1 \
+            KBUILD_MODPOST_FAIL_ON_WARNINGS= \
+            KBUILD_EXTRA_SYMBOLS="$syms" -j"$JOBS" "$@" modules || return 1
+        [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
+        return 0
+    }
+    wifimod "$C/conninfra"                                  || return 1
+    wifimod "$C/connfem" KBUILD_CONNFEM_ENABLED=yes         || return 1
+    wifimod "$C/wlan/adaptor/wlan_page_pool"                || return 1
+    wifimod "$C/wlan/adaptor/build/connac2x" \
+            MODULE_NAME=wmt_chrdev_wifi_connac2 CONNAC_VER=2_0 || return 1
+    wifimod "$C/wlan/core/gen4m" \
+            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP       || return 1
+    for f in "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+             "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
+             "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
+             "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
+        [ -f "$f" ] && n=$((n + 1))
+    done
+    echo "connectivity/wifi: $n/5 ko"
+    [ "$n" -eq 5 ]
+}
+
+wifi_ko_counter() {
+    local C="$M/vendor/mediatek/kernel_modules/connectivity" n=0 f
+    for f in "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+             "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
+             "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
+             "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
+        [ -f "$f" ] && n=$((n + 1))
+    done
+    printf '%s/5 .ko' "$n"
+}
+
+wifi_modules() {
+    log "4c/7 connectivity / Wi-Fi modules (mt6893, connac2x)"
+    run_step_poll wifi wifi_ko_counter body_wifimods
 }
 
 # --- DTS --------------------------------------------------------------------
@@ -1110,7 +1181,10 @@ else
     log "1/7 clean $OUT + module tree artifacts"
     run_step clean body_clean
 fi
-if [ "$MODULES_ONLY" -eq 1 ]; then
+if [ "$WIFI_ONLY" -eq 1 ]; then
+    config
+    wifi_modules
+elif [ "$MODULES_ONLY" -eq 1 ]; then
     config
     modules
 else
