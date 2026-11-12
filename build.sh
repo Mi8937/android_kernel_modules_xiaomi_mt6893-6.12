@@ -760,7 +760,9 @@ body_wifimods() {
              "$C/common/Module.symvers"; do
         [ -f "$f" ] && syms="$syms $f"
     done
-    wifimod() {  # wifimod <module-dir> [VAR=VALUE ...]
+    wifimod() {  # wifimod [--no-chain] <module-dir> [VAR=VALUE ...]
+        local chain=1
+        [ "$1" = "--no-chain" ] && { chain=0; shift; }
         dir="$1"; shift
         echo "### M=$dir $*"
         make -C "$K" "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 \
@@ -768,21 +770,20 @@ body_wifimods() {
             DEVCIE_MODULES_INCLUDE="$INC" KBUILD_MODPOST_WARN=1 \
             KBUILD_MODPOST_FAIL_ON_WARNINGS= \
             KBUILD_EXTRA_SYMBOLS="$syms" -j"$JOBS" "$@" modules || return 1
-        [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
+        [ "$chain" = 1 ] && [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
         return 0
     }
     # symbol providers for conninfra/gen4m (all =m in ares.config, but the
     # tree's own OOT step does not descend into them)
-    wifimod "$M/drivers/misc/mediatek/connectivity"         || return 1   # connadp
-    wifimod "$M/drivers/misc/mediatek/mddp"                 || return 1
+    wifimod --no-chain "$M/drivers/misc/mediatek/connectivity" || return 1   # connadp
+    wifimod --no-chain "$M/drivers/misc/mediatek/mddp"         || return 1
     wifimod "$C/conninfra"                                  || return 1
     wifimod "$C/connfem" KBUILD_CONNFEM_ENABLED=yes         || return 1
     wifimod "$C/wlan/adaptor/wlan_page_pool"                || return 1
     wifimod "$C/wlan/adaptor/build/connac2x" \
             MODULE_NAME=wmt_chrdev_wifi_connac2 CONNAC_VER=2_0 || return 1
     wifimod "$C/wlan/core/gen4m" \
-            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP \
-            CONFIG_MTK_WIFI_CCCI_SUPPORT=n                   || return 1
+            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP       || return 1
     for f in "$M/drivers/misc/mediatek/connectivity/connadp.ko" \
              "$M/drivers/misc/mediatek/mddp/mddp.ko" \
              "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
@@ -808,9 +809,29 @@ wifi_ko_counter() {
     printf '%s/7 .ko' "$n"
 }
 
+CCCI_EXPORTS="mtk_ccci_send_data mtk_ccci_open_port mtk_ccci_request_port \
+mtk_ccci_release_port mtk_ccci_read_data exec_ccci_kern_func \
+get_smem_start_addr get_smem_phy_start_addr mtk_ccci_register_md_state_cb"
+
+check_wifi_modpost() {  # fail unless every unresolved symbol is a CCCI export
+    local log="$WORK/wifi.log" sym bad=""
+    for sym in $(sed -n 's/.*modpost: "\([a-z0-9_]*\)".*undefined!.*/\1/p' "$log" | sort -u); do
+        case " $CCCI_EXPORTS " in
+            *" $sym "*) : ;;
+            *) bad="$bad $sym" ;;
+        esac
+    done
+    if [ -n "$bad" ]; then
+        echo "unexpected unresolved symbols:$bad" >&2
+        return 1
+    fi
+    echo "modpost: only CCCI exports unresolved (provided by eccci.ko via Android.mk)"
+}
+
 wifi_modules() {
     log "4c/7 connectivity / Wi-Fi modules (mt6893, connac2x)"
     run_step_poll wifi wifi_ko_counter body_wifimods
+    check_wifi_modpost || exit 1
 }
 
 # --- DTS --------------------------------------------------------------------
