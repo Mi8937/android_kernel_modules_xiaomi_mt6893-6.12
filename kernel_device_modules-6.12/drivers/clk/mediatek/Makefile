@@ -421,8 +421,8 @@ obj-m += clk-bringup.o
 # xaga: platform module wiring
 obj-m += clk-disable-unused.o
 
-# xaga: MT6895-only platform modules -- skipped when CONFIG_ARES_PLATFORM=y
-ifneq ($(CONFIG_ARES_PLATFORM),y)
+# xaga: MT6895-only platform modules -- skipped when CONFIG_MTK_BOARD_MT6893=y
+ifneq ($(CONFIG_MTK_BOARD_MT6893),y)
 # xaga: platform module wiring
 obj-m += clkchk-mt6895.o
 
@@ -461,11 +461,11 @@ obj-m += clk-mt6895-peri.o
 
 # xaga: platform module wiring
 obj-m += clk-mt6895-vcodec.o
-endif # !CONFIG_ARES_PLATFORM
+endif # !CONFIG_MTK_BOARD_MT6893
 
-# ares: MT6893-only platform modules -- built only when CONFIG_ARES_PLATFORM=y.
+# ares: MT6893-only platform modules -- built only when CONFIG_MTK_BOARD_MT6893=y.
 # 恢复自本文件里被注释的 mt6893 段 (alps BUILD.bazel; OPPO 走 bazel, Kbuild 行被注释).
-ifeq ($(CONFIG_ARES_PLATFORM),y)
+ifeq ($(CONFIG_MTK_BOARD_MT6893),y)
 obj-m += clk-mt6893.o
 # ares: clk-mt6893-pg.o IS the provider of "mediatek,mt6893-scpsys-clk", i.e.
 # the SCP_SYS_* MTCMOS clocks that gpufreq's "mtcmos_mfg_async" and friends are
@@ -501,4 +501,4 @@ obj-m += clk-mt6893-vde2.o
 obj-m += clk-mt6893-vde1.o
 obj-m += clk-mt6893-ven2.o
 obj-m += clk-mt6893-ven1.o
-endif # CONFIG_ARES_PLATFORM
+endif # CONFIG_MTK_BOARD_MT6893

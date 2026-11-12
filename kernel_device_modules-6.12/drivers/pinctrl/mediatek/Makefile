@@ -117,7 +117,7 @@ obj-$(CONFIG_DEVICE_MODULES_PINCTRL_MT8188)	+= pinctrl-mt8188.o
 endif
 obj-$(CONFIG_DEVICE_MODULES_PINCTRL_MT8195)    += pinctrl-mt8195.o
 
-# xaga: platform module wiring -- skipped when CONFIG_ARES_PLATFORM=y
-ifneq ($(CONFIG_ARES_PLATFORM),y)
+# xaga: platform module wiring -- skipped when CONFIG_MTK_BOARD_MT6893=y
+ifneq ($(CONFIG_MTK_BOARD_MT6893),y)
 obj-m += pinctrl-mt6895.o
 endif
