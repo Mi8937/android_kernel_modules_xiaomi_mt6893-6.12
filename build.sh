@@ -771,32 +771,41 @@ body_wifimods() {
         [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
         return 0
     }
+    # symbol providers for conninfra/gen4m (all =m in ares.config, but the
+    # tree's own OOT step does not descend into them)
+    wifimod "$M/drivers/misc/mediatek/connectivity"         || return 1   # connadp
+    wifimod "$M/drivers/misc/mediatek/mddp"                 || return 1
     wifimod "$C/conninfra"                                  || return 1
     wifimod "$C/connfem" KBUILD_CONNFEM_ENABLED=yes         || return 1
     wifimod "$C/wlan/adaptor/wlan_page_pool"                || return 1
     wifimod "$C/wlan/adaptor/build/connac2x" \
             MODULE_NAME=wmt_chrdev_wifi_connac2 CONNAC_VER=2_0 || return 1
     wifimod "$C/wlan/core/gen4m" \
-            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP       || return 1
-    for f in "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP \
+            CONFIG_MTK_WIFI_CCCI_SUPPORT=n                   || return 1
+    for f in "$M/drivers/misc/mediatek/connectivity/connadp.ko" \
+             "$M/drivers/misc/mediatek/mddp/mddp.ko" \
+             "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
              "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
              "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
              "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
         [ -f "$f" ] && n=$((n + 1))
     done
-    echo "connectivity/wifi: $n/5 ko"
-    [ "$n" -eq 5 ]
+    echo "connectivity/wifi: $n/7 ko"
+    [ "$n" -eq 7 ]
 }
 
 wifi_ko_counter() {
     local C="$M/vendor/mediatek/kernel_modules/connectivity" n=0 f
-    for f in "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+    for f in "$M/drivers/misc/mediatek/connectivity/connadp.ko" \
+             "$M/drivers/misc/mediatek/mddp/mddp.ko" \
+             "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
              "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
              "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
              "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
         [ -f "$f" ] && n=$((n + 1))
     done
-    printf '%s/5 .ko' "$n"
+    printf '%s/7 .ko' "$n"
 }
 
 wifi_modules() {
