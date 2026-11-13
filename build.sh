@@ -213,6 +213,7 @@ KVER="${KVER:-6.12}"                             # major.minor of the K tree
 CONSOLE_APPEND="${CONSOLE_APPEND:-}"             # e.g. console=ttyMT0,921600n1
 
 MODULES_ONLY=0
+WIFI_ONLY=0            # --wifi-only: build just the MTK connectivity / Wi-Fi KOs
 SKIP_CLEAN=1        # DEFAULT: incremental - keep $OUT and the module tree's .o/.ko
 VERBOSE=1           # DEFAULT: stream the build output live to the terminal
 DO_VENDOR=0
@@ -226,6 +227,7 @@ LOG_DIR_OPT=""
 for arg in "$@"; do
     case "$arg" in
         --modules-only) MODULES_ONLY=1 ;;
+        --wifi-only)    WIFI_ONLY=1 ;;
         --clean)        SKIP_CLEAN=0 ;;          # explicit wipe
         --clean-all)    SKIP_CLEAN=0; CLEAN_LOGS=1 ;;
         --clean-logs)   CLEAN_LOGS=1 ;;
@@ -712,6 +714,115 @@ modules() {
         dump_log "$WORK/ootmod.log" ootmod 1; exit 1
     fi
     log_raw "out-of-tree modules: $nko x .ko"
+
+    skip WIFI || wifi_modules
+}
+
+# --- connectivity / Wi-Fi (mt6893, connac2x) --------------------------------
+# The MTK Wi-Fi stack is 5 separate KOs with a fixed build order: each one's
+# Module.symvers is consumed by the next.  They live under
+# vendor/mediatek/kernel_modules/connectivity and are not reachable from
+# $M/Kbuild (that file only descends drivers/ + sound/), so each dir is built
+# as its own external module here.
+body_wifimods() {
+    local C="$M/vendor/mediatek/kernel_modules/connectivity"
+    local syms="" f dir n=0   # kernel symbols are implicit; only module symvers go here
+    [ -f "$M/Module.symvers" ] && syms="$M/Module.symvers"   # aggregate from the OOT step
+    # providers built by the in-tree/OOT steps (=m in ares.config); each one
+    # exports symbols conninfra/gen4m link against
+    for f in "$M/drivers/misc/mediatek/connectivity/Module.symvers" \
+             "$M/drivers/misc/mediatek/aee/aed/Module.symvers" \
+             "$M/drivers/misc/mediatek/mddp/Module.symvers" \
+             "$M/drivers/misc/mediatek/eccci/Module.symvers" \
+             "$M/drivers/misc/mediatek/dvfsrc/Module.symvers" \
+             "$M/drivers/misc/mediatek/power_throttling/Module.symvers" \
+             "$M/drivers/memory/mediatek/Module.symvers" \
+             "$M/drivers/gpu/drm/mediatek/mediatek_v2/Module.symvers" \
+             "$C/common/Module.symvers"; do
+        [ -f "$f" ] && syms="$syms $f"
+    done
+    wifimod() {  # wifimod [--no-chain] <module-dir> [VAR=VALUE ...]
+        local chain=1
+        [ "$1" = "--no-chain" ] && { chain=0; shift; }
+        dir="$1"; shift
+        echo "### M=$dir $*"
+        make -C "$K" "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 \
+            KCONFIG_EXT_PREFIX="$M/" M="$dir" DEVICE_MODULES_PATH="$M" TOP="$M" \
+            DEVCIE_MODULES_INCLUDE="$INC" KBUILD_MODPOST_WARN=1 \
+            KBUILD_MODPOST_FAIL_ON_WARNINGS= \
+            KBUILD_EXTRA_SYMBOLS="$syms" -j"$JOBS" "$@" modules || return 1
+        [ "$chain" = 1 ] && [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
+        return 0
+    }
+    # symbol providers for conninfra/gen4m (all =m in ares.config, but the
+    # tree's own OOT step does not descend into them)
+    wifimod --no-chain "$M/drivers/misc/mediatek/connectivity" || return 1   # connadp
+    wifimod "$M/drivers/misc/mediatek/ccci_util"            || return 1   # ccci_util_lib
+    wifimod "$C/connsys_glue"                               || return 1
+    wifimod "$C/conninfra"                                  || return 1
+    wifimod "$C/connfem" KBUILD_CONNFEM_ENABLED=yes         || return 1
+    wifimod "$C/wlan/adaptor/wlan_page_pool"                || return 1
+    wifimod "$C/wlan/adaptor/build/connac2x" \
+            MODULE_NAME=wmt_chrdev_wifi_connac2 CONNAC_VER=2_0 || return 1
+    wifimod "$C/bt_drv_stub"                                || return 1
+    wifimod "$C/wlan/core/gen4m" \
+            MODULE_NAME=wlan_drv_gen4m_6893 SEGMENT=SP       || return 1
+    # MDDP needs the complete eccci stack, which is only built through
+    # Android.mk in a full AOSP tree, so mddp.ko can never load here.
+    # connsys_glue exports the three symbols wlan_drv_gen4m needs from it.
+    rm -f "$M/drivers/misc/mediatek/mddp/mddp.ko"
+    for f in "$M/drivers/misc/mediatek/connectivity/connadp.ko" \
+             "$M/drivers/misc/mediatek/ccci_util/ccci_util_lib.ko" \
+             "$C/connsys_glue/connsys_glue.ko" \
+             "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+             "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
+             "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
+             "$C/bt_drv_stub/bt_drv_stub.ko" \
+             "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
+        [ -f "$f" ] && n=$((n + 1))
+    done
+    echo "connectivity/wifi: $n/9 ko"
+    [ "$n" -eq 9 ]
+}
+
+wifi_ko_counter() {
+    local C="$M/vendor/mediatek/kernel_modules/connectivity" n=0 f
+    for f in "$M/drivers/misc/mediatek/connectivity/connadp.ko" \
+             "$M/drivers/misc/mediatek/ccci_util/ccci_util_lib.ko" \
+             "$C/connsys_glue/connsys_glue.ko" \
+             "$C/conninfra/conninfra.ko" "$C/connfem/connfem.ko" \
+             "$C/wlan/adaptor/wlan_page_pool/wlan_page_pool.ko" \
+             "$C/wlan/adaptor/build/connac2x/wmt_chrdev_wifi_connac2.ko" \
+             "$C/bt_drv_stub/bt_drv_stub.ko" \
+             "$C/wlan/core/gen4m/wlan_drv_gen4m_6893.ko"; do
+        [ -f "$f" ] && n=$((n + 1))
+    done
+    printf '%s/9 .ko' "$n"
+}
+
+CCCI_EXPORTS="mtk_ccci_send_data mtk_ccci_open_port mtk_ccci_request_port \
+mtk_ccci_release_port mtk_ccci_read_data exec_ccci_kern_func \
+get_smem_start_addr get_smem_phy_start_addr mtk_ccci_register_md_state_cb"
+
+check_wifi_modpost() {  # fail unless every unresolved symbol is a CCCI export
+    local log="$WORK/wifi.log" sym bad=""
+    for sym in $(sed -n 's/.*modpost: "\([a-z0-9_]*\)".*undefined!.*/\1/p' "$log" | sort -u); do
+        case " $CCCI_EXPORTS " in
+            *" $sym "*) : ;;
+            *) bad="$bad $sym" ;;
+        esac
+    done
+    if [ -n "$bad" ]; then
+        echo "unexpected unresolved symbols:$bad" >&2
+        return 1
+    fi
+    echo "modpost: only CCCI exports unresolved (provided by eccci.ko via Android.mk)"
+}
+
+wifi_modules() {
+    log "4c/7 connectivity / Wi-Fi modules (mt6893, connac2x)"
+    run_step_poll wifi wifi_ko_counter body_wifimods
+    check_wifi_modpost || exit 1
 }
 
 # --- DTS --------------------------------------------------------------------
@@ -801,13 +912,21 @@ body_stage() {
     rm -rf "$MODDIR/$KVER"
     # 6a. out-of-tree modules
     find "$M" -name '*.ko' -exec cp -f {} "$MODDIR/" \;
-    # 6b. in-tree =m modules that mediatek-drm needs (not inside Image)
+    # 6b. in-tree =m modules that the out-of-tree modules link against (they
+    #     are not inside Image).  mediatek-drm needs the two drm helpers,
+    #     mt6375-adc needs the iio buffer pair, and the connectivity stack
+    #     needs the 802.11 core: wlan_drv_gen4m links against cfg80211 and
+    #     mac80211, which in turn need rfkill and libarc4.
     local extra
     for extra in \
         "$OUT/drivers/gpu/drm/display/drm_display_helper.ko" \
         "$OUT/drivers/gpu/drm/drm_dma_helper.ko" \
         "$OUT/drivers/iio/buffer/industrialio-triggered-buffer.ko" \
-        "$OUT/drivers/iio/buffer/kfifo_buf.ko" ; do
+        "$OUT/drivers/iio/buffer/kfifo_buf.ko" \
+        "$OUT/net/rfkill/rfkill.ko" \
+        "$OUT/net/wireless/cfg80211.ko" \
+        "$OUT/lib/crypto/libarc4.ko" \
+        "$OUT/net/mac80211/mac80211.ko" ; do
         [ -f "$extra" ] && cp -f "$extra" "$MODDIR/" || true
     done
     # 6c. drop DWARF (official vendor modules ship stripped; 130MB -> ~25MB).
@@ -913,6 +1032,23 @@ for before, after in (('xhci-mtk-hcd-v2', 'mtu3'),):
         continue
     mods.remove(before)
     mods.insert(mods.index(after), before)
+open(p, 'w').write('\n'.join(mods) + '\n')
+PYEOF
+
+    # 6g-ter. The connectivity stack goes last.  conninfra probes with
+    #     platform_driver_probe(), which gives up with -ENODEV instead of
+    #     deferring, so every supplier it needs (power domains, PMIC, EMI,
+    #     ccci_util) has to be up already.  Keeping the whole stack at the end
+    #     of the list reproduces the order verified on hardware: conninfra
+    #     lands third from last, after the display, GPU and clock drivers.
+    python3 - "$MODDIR/modules.load" <<'PYEOF'
+import sys
+p = sys.argv[1]
+mods = [l.strip() for l in open(p) if l.strip()]
+tail = ['rfkill', 'cfg80211', 'libarc4', 'mac80211', 'ccci_util_lib',
+        'connsys_glue', 'conninfra', 'bt_drv_stub', 'wlan_drv_gen4m_6893']
+present = [m for m in tail if m in mods]
+mods = [m for m in mods if m not in present] + present
 open(p, 'w').write('\n'.join(mods) + '\n')
 PYEOF
     # 6g-bis. 删掉符号解析不了的模块。
@@ -1091,7 +1227,10 @@ else
     log "1/7 clean $OUT + module tree artifacts"
     run_step clean body_clean
 fi
-if [ "$MODULES_ONLY" -eq 1 ]; then
+if [ "$WIFI_ONLY" -eq 1 ]; then
+    config
+    wifi_modules
+elif [ "$MODULES_ONLY" -eq 1 ]; then
     config
     modules
 else
