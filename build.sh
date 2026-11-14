@@ -966,6 +966,12 @@ body_stage() {
         esac
         rm -f "$_f"
     done
+    
+    # 6c-ter. regulator-vibrator is not used on ares (no haptic driver binds
+     #   it) and its probe is unverified on 6.12.  Drop it here, before depmod
+     #   runs, so modules.dep and the generated modules.load never mention it.
+     #   It is still built in the out-of-tree step, just not staged here.
+     rm -f "$MODDIR"/regulator-vibrator.ko
 
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"

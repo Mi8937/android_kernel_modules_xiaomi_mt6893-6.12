@@ -3357,91 +3357,91 @@ int aw86927_parse_dt(struct aw86927 *aw86927, struct device *dev,
 	int rc = 0, tmp, i = 0, j;
 	unsigned int rtp_time[175];
 
-	val = of_property_read_u32(np, "aw86927_vib_mode", &aw86927->info.mode);
+	val = of_property_read_u32(np, "vib_mode", &aw86927->info.mode);
 	if (val != 0)
 		aw_info("%s vib_mode not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_f0_pre",
+	val = of_property_read_u32(np, "vib_f0_pre",
 				   &aw86927->info.f0_pre);
 	if (val != 0)
 		aw_info("%s vib_f0_pre not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_f0_cali_percen",
+	val = of_property_read_u32(np, "vib_f0_cali_percen",
 				   &aw86927->info.f0_cali_percen);
 	if (val != 0)
 		aw_info("%s vib_f0_cali_percen not found\n", __func__);
 
-	val = of_property_read_u32(np, "aw86927_vib_cont_drv1_lvl",
+	val = of_property_read_u32(np, "vib_cont_drv1_lvl",
 				   &aw86927->info.cont_drv1_lvl);
 	if (val != 0)
 		aw_info("%s vib_cont_drv1_lvl not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_drv2_lvl",
+	val = of_property_read_u32(np, "vib_cont_drv2_lvl",
 				   &aw86927->info.cont_drv2_lvl);
 	if (val != 0)
 		aw_info("%s vib_cont_drv2_lvl not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_drv1_time",
+	val = of_property_read_u32(np, "vib_cont_drv1_time",
 				   &aw86927->info.cont_drv1_time);
 	if (val != 0)
 		aw_info("%s vib_cont_drv1_time not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_drv2_time",
+	val = of_property_read_u32(np, "vib_cont_drv2_time",
 				   &aw86927->info.cont_drv2_time);
 	if (val != 0)
 		aw_info("%s vib_cont_drv2_time not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_drv_width",
+	val = of_property_read_u32(np, "vib_cont_drv_width",
 				   &aw86927->info.cont_drv_width);
 	if (val != 0)
 		aw_info("%s vib_cont_drv_width not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_wait_num",
+	val = of_property_read_u32(np, "vib_cont_wait_num",
 				   &aw86927->info.cont_wait_num);
 	if (val != 0)
 		aw_info("%s vib_cont_wait_num not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_brk_time",
+	val = of_property_read_u32(np, "vib_cont_brk_time",
 				   &aw86927->info.cont_brk_time);
 	if (val != 0)
 		aw_info("%s vib_cont_brk_time not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_track_margin",
+	val = of_property_read_u32(np, "vib_cont_track_margin",
 				   &aw86927->info.cont_track_margin);
 	if (val != 0)
 		aw_info("%s vib_cont_track_margin not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_brk_bst_md",
+	val = of_property_read_u32(np, "vib_brk_bst_md",
 				   &aw86927->info.brk_bst_md);
 	if (val != 0)
 		aw_info("%s vib_brk_bst_md not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_tset",
+	val = of_property_read_u32(np, "vib_cont_tset",
 				   &aw86927->info.cont_tset);
 	if (val != 0)
 		aw_info("%s vib_cont_tset not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_bemf_set",
+	val = of_property_read_u32(np, "vib_cont_bemf_set",
 				   &aw86927->info.cont_bemf_set);
 	if (val != 0)
 		aw_info("%s vib_cont_bemf_set not found\n",
 			    __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_bst_brk_gain",
+	val = of_property_read_u32(np, "vib_cont_bst_brk_gain",
 				   &aw86927->info.cont_bst_brk_gain);
 	if (val != 0)
 		aw_info("%s vib_cont_bst_brk_gain not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_cont_brk_gain",
+	val = of_property_read_u32(np, "vib_cont_brk_gain",
 				   &aw86927->info.cont_brk_gain);
 	if (val != 0)
 		aw_info("%s vib_cont_brk_gain not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_d2s_gain",
+	val = of_property_read_u32(np, "vib_d2s_gain",
 				   &aw86927->info.d2s_gain);
 	if (val != 0)
 		aw_info("%s vib_d2s_gain not found\n", __func__);
-	val = of_property_read_u32_array(np, "aw86927_vib_trig_config",
+	val = of_property_read_u32_array(np, "vib_trig_config",
 					 trig_config_temp,
 					 ARRAY_SIZE(trig_config_temp));
 	if (val != 0)
 		aw_info("%s vib_trig_config not found\n", __func__);
 	memcpy(aw86927->info.trig_config, trig_config_temp,
 	       sizeof(trig_config_temp));
-	val = of_property_read_u32(np, "aw86927_vib_bst_vol_default",
+	val = of_property_read_u32(np, "vib_bst_vol_default",
 				   &aw86927->info.bst_vol_default);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_default not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_bst_vol_ram",
+	val = of_property_read_u32(np, "vib_bst_vol_ram",
 				   &aw86927->info.bst_vol_ram);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_ram not found\n", __func__);
-	val = of_property_read_u32(np, "aw86927_vib_bst_vol_rtp",
+	val = of_property_read_u32(np, "vib_bst_vol_rtp",
 				   &aw86927->info.bst_vol_rtp);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_rtp not found\n", __func__);

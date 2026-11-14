@@ -26,8 +26,8 @@
 * normal macro
 *
 ********************************************************/
-#define AW_I2C_NAME			"awinic_haptic"
-#define AW_HAPTIC_NAME			"awinic_haptic"
+#define AW_I2C_NAME			"aw8697_haptic"
+#define AW_HAPTIC_NAME			"aw8697_haptic"
 
 #define AW8697_CHIP_ID			(0x97)
 #define AW86927_CHIP_ID			(0x9270)
