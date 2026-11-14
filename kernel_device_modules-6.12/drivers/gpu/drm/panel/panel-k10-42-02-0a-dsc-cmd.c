@@ -48,6 +48,7 @@
 
 #include "../mediatek/mediatek_v2/mi_disp/mi_disp_feature.h"
 #include "../mediatek/mediatek_v2/mi_disp/mi_panel_ext.h"
+#include "../mediatek/mediatek_v2/mi_disp/mi_disp_notifier.h"
 /* mtk_debug.h triggers -Wvisibility in this tree (missing forward decl),
  * so only the two helpers actually used are declared here. */
 extern int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg);
@@ -59,7 +60,7 @@ extern int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 /*
  * 6.12 has no mi_dsi_panel_count.h (the Xiaomi per-panel counters), and the
  * struct lcm it ships in mi_dsi_panel.h carries a different field set, so the
- * 4.19 layout is kept local to this driver and the three counter helpers are
+ * the reference driver layout is kept local to this driver and the three counter helpers are
  * stubbed out.  The counters only feed /proc diagnostics, nothing on the
  * display path depends on them.
  */
@@ -97,7 +98,7 @@ static inline void dsi_panel_fps_count(struct lcm *lcm, u32 fps, u32 enable) { }
 static inline void dsi_panel_backlight_count(struct lcm *lcm, u32 bl_lvl) { }
 static inline void dsi_panel_HBM_count(struct lcm *lcm, int enable, int off) { }
 static inline void dsi_panel_count_init(struct lcm *lcm) { }
-/* These two mi_disp helpers exist in 4.19 but have no provider in the
+/* These two mi_disp helpers exist in the reference driver but have no provider in the
  * 6.12 tree.  Provide them here: never in doze (false) and never wait for
  * TE (0); neither affects normal panel bring-up. */
 bool get_dsi_doze_state(void) { return false; }
@@ -110,7 +111,7 @@ int mtk_ddic_dsi_wait_te_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blockin
 #define REGFLAG_END_OF_TABLE    0xFFFD
 
 #define MAX_BRIGHTNESS_CLONE 8191
-/* mtk_panel_ext.h in 6.12 lacks this macro; 4.19 defined it as 451. */
+/* mtk_panel_ext.h in 6.12 lacks this macro; the reference driver defined it as 451. */
 #define PANEL_PWM_DEMURA_BACKLIGHT_THRESHOLD 451
 
 /* enable this to check panel self -bist pattern */
@@ -912,11 +913,11 @@ static struct LCM_setting_table init_setting[] = {
 	/* CASET/RASET Setting */
 	{0x2A,04,{0x00,0x00,0x04,0x37}},
 	{0x2B,04,{0x00,0x00,0x09,0x5F}},
-	/* Frame Rate 60Hz*/
-	{0x2F,01,{0x01}},
-	/* MIPI Speed = 488Mbps @osc 127.9525Mhz */
+	/* Frame Rate 120Hz */
+	{0x2F,01,{0x02}},
+	/* MIPI Speed = 820Mbps @osc 127.9525Mhz */
 	{0xF0,05,{0x55,0xAA,0x52,0x08,0x01}},
-	{0xC3,07,{0x8C,0x01,0x98,0xD0,0x20,0x01,0x00}},
+	{0xC3,07,{0x94,0x01,0x8F,0xD0,0x20,0x01,0x00}},
 	/* LV detect on */
 	{0xF0,05,{0x55,0xAA,0x52,0x08,0x01}},
 	{0xC7,04,{0xFA,0x04,0x32,0x00}},
@@ -1079,7 +1080,7 @@ static void push_table(struct lcm *ctx, struct LCM_setting_table *table, unsigne
 }
 static void lcm_panel_init(struct lcm *ctx)
 {
-	pr_info("[LCM-DBG] lcm_panel_init entered\n");
+	pr_debug("lcm_panel_init entered\n");
 	pr_info("%s+\n", __func__);
 	gpiod_set_value(ctx->reset_gpio, 0);
 	usleep_range(10 * 1000, 10 * 1000 + 10);
@@ -1093,73 +1094,76 @@ static void lcm_panel_init(struct lcm *ctx)
 	pr_info("%s-\n", __func__);
 }
 
-/* ares: re-run the panel init table at runtime (bring-up debugging). */
-static struct drm_panel *ares_dbg_panel;
+/* re-run the panel init table at runtime (bring-up debugging). */
+static struct drm_panel *dbg_panel;
 
 /*
- * ares: the DCS init table is pushed while the DSI is still coming up, and on
- * this port it does not take effect there (panel never turns TE on, the cmd-mode
- * trigger loop then waits for a TE that never arrives -> black screen).
- * Re-push it shortly after enable, when the DSI is actually running.
+ * Optional workaround: re-push the DCS init table shortly after enable.  It is
+ * not needed when the init table is pushed by lcm_enable() itself, and running
+ * it unconditionally re-arms the same delayed work on every enable.
  */
-static bool ares_reinit_after_enable = true;   /* required: panel starts only after it */
-module_param(ares_reinit_after_enable, bool, 0644);
-MODULE_PARM_DESC(ares_reinit_after_enable, "Re-send the panel init table after DSI enable");
+static bool reinit_after_enable;
+module_param(reinit_after_enable, bool, 0644);
+MODULE_PARM_DESC(reinit_after_enable, "Re-send the panel init table after DSI enable");
 
-static struct delayed_work ares_reinit_work;
-static struct drm_panel *ares_reinit_panel;
+static struct delayed_work reinit_work;
+static struct drm_panel *reinit_panel;
 
-static void ares_reinit_work_fn(struct work_struct *work)
+static void reinit_work_fn(struct work_struct *work)
 {
-	if (!ares_reinit_panel)
+	if (!reinit_panel)
 		return;
-	pr_info("ARESDBG panel: re-sending init table after enable\n");
-	lcm_panel_init(panel_to_lcm(ares_reinit_panel));
-	pr_info("ARESDBG panel: post-enable init done\n");
+	pr_debug("re-sending init table after enable\n");
+	lcm_panel_init(panel_to_lcm(reinit_panel));
+	pr_debug("post-enable init done\n");
 }
 
-static int ares_reinit_set(const char *val, const struct kernel_param *kp)
+static int reinit_set(const char *val, const struct kernel_param *kp)
 {
-	if (!ares_dbg_panel) {
-		pr_err("ARESDBG panel: no panel registered yet\n");
+	if (!dbg_panel) {
+		pr_debug("no panel registered yet\n");
 		return 0;
 	}
-	pr_info("ARESDBG panel: re-running init table\n");
-	lcm_panel_init(panel_to_lcm(ares_dbg_panel));
-	pr_info("ARESDBG panel: re-init done\n");
+	pr_debug("re-running init table\n");
+	lcm_panel_init(panel_to_lcm(dbg_panel));
+	pr_debug("re-init done\n");
 	return 0;
 }
 
-static const struct kernel_param_ops ares_reinit_ops = {
-	.set = ares_reinit_set,
+static const struct kernel_param_ops reinit_ops = {
+	.set = reinit_set,
 };
-module_param_cb(ares_reinit, &ares_reinit_ops, NULL, 0200);
+module_param_cb(reinit, &reinit_ops, NULL, 0200);
 
 /*
- * ares: keep the panel powered and initialised across the hand-over from the
- * driver's bring-up commit to the first DRM client commit.  Powering it down
- * there produces black -> boot logo -> garbled frame before TWRP draws.
+ * Keep the panel powered across the hand-over from the driver's bring-up
+ * commit to the first DRM client commit.  Disabled by default: the panel has
+ * to be powered down on disable so that the next enable starts from a known
+ * state.
  */
-static bool ares_keep_panel_on = true;
-/* ares: the bootloader already initialised the panel; re-sending the init table
- * blanks it (0x28/0x10) and that is the flash seen at the hand-over */
-static bool ares_skip_first_init = true;
-/* ares: the bootloader already powered the rails - do not re-set their voltage */
-static bool ares_skip_first_power;   /* the rails MUST be re-powered by the kernel */
-module_param(ares_skip_first_power, bool, 0644);
-MODULE_PARM_DESC(ares_skip_first_power, "Do not touch the rails on the first prepare");
-module_param(ares_skip_first_init, bool, 0644);
-MODULE_PARM_DESC(ares_skip_first_init, "Do not re-init the panel on the first enable");
-static bool ares_first_init_done;
-module_param(ares_keep_panel_on, bool, 0644);
-MODULE_PARM_DESC(ares_keep_panel_on, "Do not power the panel down on disable");
+static bool keep_panel_on;
+/*
+ * Skip the init table on the first enable.  Disabled by default: the
+ * bootloader leaves the panel initialised without TE enabled, so the init
+ * table has to be sent by the kernel.
+ */
+static bool skip_first_init;
+/* the bootloader already powered the rails - do not re-set their voltage */
+static bool skip_first_power;   /* the rails MUST be re-powered by the kernel */
+module_param(skip_first_power, bool, 0644);
+MODULE_PARM_DESC(skip_first_power, "Do not touch the rails on the first prepare");
+module_param(skip_first_init, bool, 0644);
+MODULE_PARM_DESC(skip_first_init, "Do not re-init the panel on the first enable");
+static bool first_init_done;
+module_param(keep_panel_on, bool, 0644);
+MODULE_PARM_DESC(keep_panel_on, "Do not power the panel down on disable");
 
 static int lcm_disable(struct drm_panel *panel)
 {
-	pr_err("ARESDBG panel: lcm_disable enter\n");
+	pr_debug("lcm_disable enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
 
-	if (ares_keep_panel_on)
+	if (keep_panel_on)
 		return 0;
 
 	if (!ctx->enabled)
@@ -1182,11 +1186,11 @@ static int lcm_disable(struct drm_panel *panel)
 
 static int lcm_unprepare(struct drm_panel *panel)
 {
-	pr_err("ARESDBG panel: lcm_unprepare enter\n");
+	pr_debug("lcm_unprepare enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 	pr_info("%s+\n", __func__);
-	if (ares_keep_panel_on)
+	if (keep_panel_on)
 		return 0;
 	if (!ctx->prepared)
 		return 0;
@@ -1238,7 +1242,7 @@ static int lcm_unprepare(struct drm_panel *panel)
 
 static int lcm_prepare(struct drm_panel *panel)
 {
-	pr_err("ARESDBG panel: lcm_prepare enter\n");
+	pr_debug("lcm_prepare enter\n");
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 
@@ -1246,8 +1250,8 @@ static int lcm_prepare(struct drm_panel *panel)
 	if (ctx->prepared)
 		return 0;
 
-	if (ares_skip_first_power && !ctx->prepared) {
-		pr_err("ARESDBG panel: first prepare, leaving the rails as LK left them\n");
+	if (skip_first_power && !ctx->prepared) {
+		pr_debug("first prepare, leaving the rails as LK left them\n");
 		ctx->prepared = true;
 		return 0;
 	}
@@ -1279,9 +1283,9 @@ static int lcm_prepare(struct drm_panel *panel)
 
 		if (!IS_ERR(r)) {
 			disp_dvdd = r;
-			pr_err("ARESDBG panel: dvdd acquired at prepare time\n");
+			pr_debug("dvdd acquired at prepare time\n");
 		} else {
-			pr_err("ARESDBG panel: dvdd still unavailable (%ld)\n",
+			pr_debug("dvdd still unavailable (%ld)\n",
 			       PTR_ERR(r));
 		}
 	}
@@ -1291,7 +1295,7 @@ static int lcm_prepare(struct drm_panel *panel)
 		if (vret < 0)
 			pr_err("set disp_dvdd 1.2V fail, ret = %d\n", vret);
 		ret = regulator_enable(disp_dvdd);
-		pr_err("ARESDBG panel: dvdd enable ret=%d\n", ret);
+		pr_debug("dvdd enable ret=%d\n", ret);
 		if (ret < 0)
 			pr_err("enable regulator disp_dvdd fail, ret = %d\n", ret);
 	} else {
@@ -1331,19 +1335,45 @@ static int lcm_prepare(struct drm_panel *panel)
 	return ret;
 }
 
+/* Report the panel refresh rate to registered mi_disp clients.  The touch
+ * controller driver uses it to align its report rate with the panel
+ * (30/60/90/120/144 -> 0x1E/0x3C/0x5A/0x78/0x90 in register 0x8A); without the
+ * notification it keeps the rate it saw at boot time.
+ */
+static void lcm_notify_dynamic_fps(struct lcm *ctx)
+{
+	struct mi_disp_notifier notify_data = {
+		.disp_id = MI_DISPLAY_PRIMARY,
+		.data = &ctx->dynamic_fps,
+	};
+
+	switch (ctx->dynamic_fps) {
+	case 30:
+	case 60:
+	case 90:
+	case 120:
+	case 144:
+		break;
+	default:
+		return;
+	}
+
+	mi_disp_notifier_call_chain(MI_DISP_CHANGE_FPS, &notify_data);
+}
+
 static int lcm_enable(struct drm_panel *panel)
 {
-	pr_err("ARESDBG panel: lcm_enable enter\n");
-	ares_dbg_panel = panel;
+	pr_debug("lcm_enable enter\n");
+	dbg_panel = panel;
 	struct lcm *ctx = panel_to_lcm(panel);
 
-	pr_info("[LCM-DBG] lcm_enable entered, ctx->enabled=%d\n", ctx->enabled);
+	pr_debug("lcm_enable entered, ctx->enabled=%d\n", ctx->enabled);
 	if (ctx->enabled)
 		return 0;
 
-	if (ares_skip_first_init && !ares_first_init_done) {
-		ares_first_init_done = true;
-		pr_err("ARESDBG panel: first enable, keeping the bootloader init\n");
+	if (skip_first_init && !first_init_done) {
+		first_init_done = true;
+		pr_debug("first enable, keeping the bootloader init\n");
 	} else {
 		lcm_panel_init(ctx);
 	}
@@ -1355,18 +1385,21 @@ static int lcm_enable(struct drm_panel *panel)
 
 	ctx->enabled = true;
 
-	if (ares_reinit_after_enable && panel == ares_dbg_panel &&
-	    ares_first_init_done && !ares_skip_first_init) {
-		ares_reinit_panel = panel;
-		INIT_DELAYED_WORK(&ares_reinit_work, ares_reinit_work_fn);
-		schedule_delayed_work(&ares_reinit_work, msecs_to_jiffies(150));
+	lcm_notify_dynamic_fps(ctx);
+
+	if (reinit_after_enable && panel == dbg_panel &&
+	    first_init_done && !skip_first_init) {
+		reinit_panel = panel;
+		INIT_DELAYED_WORK(&reinit_work, reinit_work_fn);
+		schedule_delayed_work(&reinit_work, msecs_to_jiffies(150));
 	}
 
 	return 0;
 }
 
 static const struct drm_display_mode default_mode = {
-	.clock = 163530,
+	/* 1150 * 2430 * 120 / 1000 */
+	.clock = 335340,
 	.hdisplay = 1080,
 	.hsync_start = 1080 + 40,
 	.hsync_end = 1080 + 40 + 10,
@@ -1416,11 +1449,11 @@ static struct mtk_panel_params ext_params = {
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
 	/*
-	 * ares: LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
-	 * set, and the working 4.19 driver never touches it.  The 6.12 driver
+	 * LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
+	 * set, and the reference driver never touches it.  The 6.12 driver
 	 * clears it whenever lp_perline_en is 0, which leaves the panel fed
 	 * nothing usable and the screen black even though OVL, DSC and the DSI
-	 * stream otherwise match 4.19 register for register.  Declare it so the
+	 * stream otherwise match the reference driver register for register.  Declare it so the
 	 * bit matches the state LK programmed.
 	 */
 	.lp_perline_en = 1,
@@ -1460,7 +1493,7 @@ static struct mtk_panel_params ext_params = {
 		.rc_tgt_offset_hi = 3,
 		.rc_tgt_offset_lo = 3,
 		},
-	.data_rate = 488,
+	.data_rate = 820,
 };
 
 static struct mtk_panel_params ext_params_120hz = {
@@ -1489,11 +1522,11 @@ static struct mtk_panel_params ext_params_120hz = {
 	.physical_width_um = 70200,
 	.physical_height_um = 152100,
 	/*
-	 * ares: LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
-	 * set, and the working 4.19 driver never touches it.  The 6.12 driver
+	 * LK leaves DSI_CON_CTRL.BIT(24) (command mode wait-data-every-line)
+	 * set, and the reference driver never touches it.  The 6.12 driver
 	 * clears it whenever lp_perline_en is 0, which leaves the panel fed
 	 * nothing usable and the screen black even though OVL, DSC and the DSI
-	 * stream otherwise match 4.19 register for register.  Declare it so the
+	 * stream otherwise match the reference driver register for register.  Declare it so the
 	 * bit matches the state LK programmed.
 	 */
 	.lp_perline_en = 1,
@@ -1571,11 +1604,11 @@ static void get_panel_id(char *panel_id)
 static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 	void *handle, unsigned int level)
 {
-	pr_err("ARESDBG panel: lcm_setbacklight_cmdq enter\n");
+	pr_debug("lcm_setbacklight_cmdq enter\n");
 	char bl_tb[] = {0x51, 0x07, 0xff};
 
 	/*
-	 * ares: never let the panel backlight be switched off.  TWRP blanks the
+	 * never let the panel backlight be switched off.  TWRP blanks the
 	 * screen on boot (TW_SCREEN_BLANK_ON_BOOT) by writing brightness 0 right
 	 * after it has drawn its UI, and it never restores it, so the display
 	 * stayed dark although the DSI stream and the framebuffer were fine.
@@ -3357,7 +3390,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	/* 6.x keeps EOT packets on unless MIPI_DSI_MODE_NO_EOT_PACKET is set,
-	 * so 4.19's MIPI_DSI_MODE_EOT_PACKET has no 6.x equivalent and is not
+	 * so the reference driver's MIPI_DSI_MODE_EOT_PACKET has no 6.x equivalent and is not
 	 * needed here. */
 	dsi->mode_flags = MIPI_DSI_MODE_LPM |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
@@ -3380,7 +3413,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	/*
 	 * "dvdd" is the panel's 1.2V core rail, supplied by wl2866d1 on i2c4.
-	 * It registers several seconds after this probe, so keep 4.19's
+	 * It registers several seconds after this probe, so keep the reference driver's
 	 * behaviour: return the error (-EPROBE_DEFER) and let probe be retried.
 	 * Swallowing it here leaves the panel unpowered - no DSI reception, no
 	 * DSC decode, black screen and no backlight.
@@ -3402,7 +3435,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	}
 
 	/*
-	 * ares: the vendor code poked PMIC_RG_LDO_VM18_EN / PMIC_RG_LDO_VIBR_EN
+	 * the vendor code poked PMIC_RG_LDO_VM18_EN / PMIC_RG_LDO_VIBR_EN
 	 * through pmic_set_register_value(), which does not exist in 6.12 and
 	 * was stubbed out as a no-op.  Use the regulator framework instead so
 	 * the panel really gets VDDI (1.8V) and VCI (3.0V); without them the
@@ -3429,7 +3462,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ext_params_120hz.err_flag_irq_flags = ext_params.err_flag_irq_flags;
 
 	/*
-	 * ares: keep these false so lcm_prepare()/lcm_enable() really run.
+	 * keep these false so lcm_prepare()/lcm_enable() really run.
 	 * The vendor value (true) assumes LK already sent the panel init
 	 * sequence including TEON (0x35).  On this port LK leaves DSI on but
 	 * never enables TE, so with prepared/enabled pre-set both hooks
@@ -3441,7 +3474,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 
 	drm_panel_init(&ctx->panel, dev, &lcm_drm_funcs, DRM_MODE_CONNECTOR_DSI);
 	ctx->panel_info = panel_name;
-	ctx->dynamic_fps = 60;
+	ctx->dynamic_fps = 120;
 	ctx->max_brightness_clone = MAX_BRIGHTNESS_CLONE;
 
 	drm_panel_add(&ctx->panel);

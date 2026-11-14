@@ -280,5 +280,5 @@
 #endif /* _LINUX_FOCLATECH_CONFIG_H_ */
 
 #ifndef FTS_DISP_NOTIFIER
-#define FTS_DISP_NOTIFIER 0
+#define FTS_DISP_NOTIFIER 1
 #endif
