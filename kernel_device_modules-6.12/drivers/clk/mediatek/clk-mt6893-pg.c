@@ -4484,9 +4484,26 @@ static struct subsys_ops VPU_sys_ops = {
 	.get_state = vpu_get_state_op,
 };
 
+#if !defined(CLK_MT6893_PG_HAS_CLKCHK)
+/*
+ * ares: 6.12's clkchk.c provides get_all_provider_clks(bool), but this tree
+ * never builds clkchk.o (only per-SoC clk-chk-mtXXXX composites, and none for
+ * mt6893).  The lookup below is a clkdbg helper only; the MTCMOS/SCPSYS clock
+ * provider itself does not need it.  Keep the symbol resolvable so the module
+ * links, and make the walk tolerate NULL.
+ */
+__weak struct provider_clk *get_all_provider_clks(bool is_internal)
+{
+	return NULL;
+}
+#endif
+
 static struct provider_clk *__clk_dbg_lookup_pvdck(const char *name)
 {
-	struct provider_clk *pvdck = get_all_provider_clks();
+	struct provider_clk *pvdck = get_all_provider_clks(false);
+
+	if (!pvdck)
+		return NULL;
 
 	for (; pvdck->ck != NULL; pvdck++) {
 		if (!strcmp(pvdck->ck_name, name))
