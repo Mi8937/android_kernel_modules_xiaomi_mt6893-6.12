@@ -543,8 +543,14 @@ static void spi_dump_config(struct spi_controller *ctrl, struct spi_message *msg
 	struct mtk_chip_config *chip_config = spi->controller_data;
 	struct mtk_spi *mdata = spi_controller_get_devdata(ctrl);
 
-	/*Old cs timing settng was forbidden, please use new method*/
-	BUG_ON(chip_config->cs_setuptime | chip_config->cs_holdtime | chip_config->cs_idletime);
+	/*
+	 * Legacy CS timing (4.19 ABI) is supported again -- see
+	 * mtk_spi_set_hw_cs_timing().  Do not BUG_ON here: st54spi sets these
+	 * for every probe and a box that panics on its NFC driver cannot boot.
+	 */
+	spi_debug("legacy cs timing: setuptime=%d holdtime=%d idletime=%d\n",
+		  chip_config->cs_setuptime, chip_config->cs_holdtime,
+		  chip_config->cs_idletime);
 	spi_debug("||**************%s**************||\n", __func__);
 	spi_debug("chip_config->spi_mode:0x%x\n", spi->mode);
 	spi_debug("chip_config->sample_sel:%d\n", chip_config->sample_sel);
@@ -598,6 +604,53 @@ static int mtk_spi_set_hw_cs_timing(struct spi_device *spi)
 	u32 setup, hold, inactive;
 	u32 reg_val;
 	int delay;
+	struct mtk_chip_config *chip_config = spi->controller_data;
+
+	/*
+	 * Legacy MTK ABI (vendor 4.19): st54spi passes raw, pre-scaled register
+	 * values (2184 == 20 us at 1/109.2 us) rather than spi_delay.  Program
+	 * them exactly like mtk_spi_prepare_transfer() did on 4.19 and skip the
+	 * new-method path, which would otherwise overwrite them.
+	 */
+	if (chip_config && (chip_config->cs_setuptime ||
+			    chip_config->cs_holdtime ||
+			    chip_config->cs_idletime)) {
+		u32 l_setup = chip_config->cs_setuptime;
+		u32 l_hold = chip_config->cs_holdtime;
+		u32 l_idle = chip_config->cs_idletime;
+
+		reg_val = readl(mdata->base + SPI_CFG0_REG);
+		if (mdata->dev_comp->enhance_timing) {
+			reg_val &= ~(0xffff << SPI_ADJUST_CFG0_CS_HOLD_OFFSET);
+			reg_val &= ~(0xffff << SPI_ADJUST_CFG0_CS_SETUP_OFFSET);
+			if (l_hold)
+				reg_val |= (((l_hold - 1) & 0xffff)
+					    << SPI_ADJUST_CFG0_CS_HOLD_OFFSET);
+			if (l_setup)
+				reg_val |= (((l_setup - 1) & 0xffff)
+					    << SPI_ADJUST_CFG0_CS_SETUP_OFFSET);
+		} else {
+			reg_val &= ~(0xff << SPI_CFG0_CS_HOLD_OFFSET);
+			reg_val &= ~(0xff << SPI_CFG0_CS_SETUP_OFFSET);
+			if (l_hold)
+				reg_val |= (((l_hold - 1) & 0xff)
+					    << SPI_CFG0_CS_HOLD_OFFSET);
+			if (l_setup)
+				reg_val |= (((l_setup - 1) & 0xff)
+					    << SPI_CFG0_CS_SETUP_OFFSET);
+		}
+		writel(reg_val, mdata->base + SPI_CFG0_REG);
+
+		if (l_idle) {
+			reg_val = readl(mdata->base + SPI_CFG1_REG);
+			reg_val &= ~SPI_CFG1_CS_IDLE_MASK;
+			reg_val |= (((l_idle - 1) & 0xff)
+				    << SPI_CFG1_CS_IDLE_OFFSET);
+			writel(reg_val, mdata->base + SPI_CFG1_REG);
+		}
+
+		return 0;
+	}
 
 	delay = spi_delay_to_ns(cs_setup, NULL);
 	if (delay < 0)

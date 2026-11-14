@@ -1061,6 +1061,91 @@ PYEOF
             "$MODDIR" "$OUT/Module.symvers" --apply
     fi
 
+    # ares: usb_dp_selector.ko cannot load (mtk_dp symbols are missing), so keep
+    #       it out of the load lists but leave modules.dep/.alias alone - the
+    #       vendor image has exactly that shape.
+    for _f in modules.load modules.load.recovery; do
+        [ -f "$MODDIR/$_f" ] && sed -i -e '/^usb_dp_selector$/d' -e '/^usb_dp_selector\.ko$/d' "$MODDIR/$_f"
+    done
+
+    # The ST54 NFC/eSE stack is built again, but neither module is in the
+    # vendor's modules.load -- without this they get staged and never loaded,
+    # the SE HAL finds no driver, and its TA spins on foreign interrupts while
+    # holding the global tee_mutex (which starves keymaster and keystore).
+    python3 - "$MODDIR/modules.load" <<'PYEOF'
+import sys
+p = sys.argv[1]
+mods = [l.strip() for l in open(p) if l.strip()]
+want = ['st21nfc', 'st54spi']
+missing = [m for m in want if m not in mods]
+if missing:
+    try:
+        i = mods.index('spi-mt65xx') + 1
+    except ValueError:
+        i = len(mods)
+    mods[i:i] = missing
+    open(p, 'w').write('\n'.join(mods) + '\n')
+    print("  NFC modules inserted after spi-mt65xx: %s" % " ".join(missing))
+else:
+    print("  NFC modules already listed")
+PYEOF
+
+    # the TEE stack must be loaded before the display driver, in the order
+    #       mtk_boot -> tee -> isee -> optee.
+    #         tee    generic TEE core (drivers/tee/tee_core.c).  Built in the
+    #                kernel tree, so it is a .ko here; exports tee_device_* and
+    #                tee_client_*, which is the API mitee links against.
+    #         isee   Microtrust TEEI-400 (drivers/tee/teei/400).  Self-contained:
+    #                it carries its own tee core and exports isee_*/isee_client_*
+    #                only, so it neither needs nor conflicts with tee.ko.
+    #                Owns the SMC conduit the MT6893 secure world implements and
+    #                registers /dev/teei_client.
+    #         optee  mainline OP-TEE via mitee.  Depends on tee.ko; both stacks
+    #                coexist (mitee serves the standard OP-TEE TAs on /dev/tee0
+    #                while isee serves the MTK private TAs).
+    python3 - "$MODDIR" <<'PYEOF'
+import io, os, sys
+moddir = sys.argv[1]
+have = set(f[:-3] for f in os.listdir(moddir) if f.endswith(".ko"))
+order = ("mtk_boot", "tee", "isee", "optee")
+tee = [m for m in order if m in have]
+if "tee" in tee:
+    for name in ("modules.load", "modules.load.recovery"):
+        p = os.path.join(moddir, name)
+        if not os.path.exists(p):
+            continue
+        lines = [l.strip() for l in io.open(p) if l.strip()]
+        lines = [l for l in lines if (l[:-3] if l.endswith(".ko") else l) not in order]
+        try:
+            i = lines.index("mediatek-drm")
+        except ValueError:
+            i = len(lines)
+        lines[i:i] = tee
+        io.open(p, "w").write("\n".join(lines) + "\n")
+    # dependency normalisation: only optee.ko (mitee) sits on top of tee.ko's
+    # exports.  isee.ko is deliberately left alone -- it carries its own tee
+    # core, so a forced tee.ko dependency would block it whenever tee.ko fails
+    # to load even though it does not need it.
+    dep = os.path.join(moddir, "modules.dep")
+    if os.path.exists(dep):
+        d = io.open(dep).read().splitlines()
+        out, seen = [], set()
+        for l in d:
+            head = l.split(":", 1)[0].strip()
+            if head == "optee.ko":
+                seen.add(head)
+                rest = l.split(":", 1)[1].strip()
+                if "tee.ko" not in rest.split():
+                    l = head + ": tee.ko" + ((" " + rest) if rest else "")
+            out.append(l)
+        if "optee.ko" not in seen and os.path.exists(os.path.join(moddir, "optee.ko")):
+            out.append("optee.ko: tee.ko")
+        io.open(dep, "w").write("\n".join(out) + "\n")
+    print("  TEE stack placed before mediatek-drm: %s" % " ".join(tee))
+else:
+    print("  TEE modules incomplete: %s" % " ".join(tee))
+PYEOF
+
     # recovery reads modules.load.recovery, not modules.load
     cp -f "$MODDIR/modules.load" "$MODDIR/modules.load.recovery"
 
@@ -1074,7 +1159,7 @@ PYEOF
     new_sz=$(stat -c %s "$WORK/ramdisk_new.cpio")
     old_sz=$(stat -c %s "$RAMDISK_CPIO")
     echo "ramdisk.cpio: $old_sz -> $new_sz bytes"
-    [ "$new_sz" -gt "$old_sz" ] || echo "WARNING: new ramdisk is not larger; modules may be missing"
+    [ "$new_sz" -ge "$old_sz" ] || echo "WARNING: new ramdisk shrank; modules may be missing"
 
     # keep the previous archive, then install the new one
     [ -f "$RAMDISK_CPIO.bak" ] || cp -f "$RAMDISK_CPIO" "$RAMDISK_CPIO.bak"
@@ -1101,54 +1186,6 @@ PYEOF
         [ -f "$MODDIR/$f" ] && cp -f "$MODDIR/$f" "$BOOT_DIR/ramdisk/lib/modules/" || true
     done
     
-    # ares: usb_dp_selector.ko cannot load (mtk_dp symbols are missing), so keep
-    #       it out of the load lists but leave modules.dep/.alias alone - the
-    #       vendor image has exactly that shape.
-    for _f in modules.load modules.load.recovery; do
-        for _d in "$MODDIR" "$BOOT_DIR/ramdisk/lib/modules"; do
-		[ -f "$_d/$_f" ] && sed -i -e '/^usb_dp_selector$/d' -e '/^usb_dp_selector\.ko$/d' "$_d/$_f"
-	done
-    done
-
-    # ares: the TEE stack must be loaded before the display driver, in the order
-    #       mtk_boot -> tee -> optee; optee.ko depends on tee.ko's exports.
-    python3 - "$MODDIR" <<'PYEOF'
-import io, os, sys
-moddir = sys.argv[1]
-have = set(f[:-3] for f in os.listdir(moddir) if f.endswith(".ko"))
-tee = [m for m in ("mtk_boot", "tee", "optee") if m in have]
-if len(tee) == 3:
-    for name in ("modules.load", "modules.load.recovery"):
-        p = os.path.join(moddir, name)
-        if not os.path.exists(p):
-            continue
-        lines = [l.strip() for l in io.open(p) if l.strip()]
-        lines = [l for l in lines if (l[:-3] if l.endswith(".ko") else l) not in ("mtk_boot", "tee", "optee")]
-        try:
-            i = lines.index("mediatek-drm")
-        except ValueError:
-            i = len(lines)
-        lines[i:i] = tee
-        io.open(p, "w").write("\n".join(lines))
-    # dependency normalisation
-    dep = os.path.join(moddir, "modules.dep")
-    if os.path.exists(dep):
-        d = io.open(dep).read().splitlines()
-        out, seen = [], False
-        for l in d:
-            if l.startswith("optee.ko:"):
-                seen = True
-                rest = l.split(":", 1)[1].strip()
-                if "tee.ko" not in rest.split():
-                    l = "optee.ko: tee.ko" + ((" " + rest) if rest else "")
-            out.append(l)
-        if not seen:
-            out.append("optee.ko: tee.ko")
-        io.open(dep, "w").write("\n".join(out) + "\n")
-    print("  TEE stack placed before mediatek-drm: %s" % " ".join(tee))
-else:
-    print("  TEE modules incomplete: %s" % " ".join(tee))
-PYEOF
 
     echo "mirrored to $BOOT_DIR/ramdisk/lib/modules"
 }
