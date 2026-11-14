@@ -608,6 +608,12 @@ config() {
         -e 's|^CONFIG_LOG_BUF_SHIFT=.*|CONFIG_LOG_BUF_SHIFT=22|'
         -e 's|^CONFIG_CMDLINE="\(.*\)"$|CONFIG_CMDLINE="\1 log_buf_len=4M"|'
     )
+    # pseudo-NMI was added only to diagnose hard lockups.  Measured on
+    # hardware it does not lose interrupts (the DSI IRQ still ticks at 63 Hz
+    # while SurfaceFlinger is stuck on a fence), and "relaxed ICC_PMR_EL1
+    # synchronisation" is a known hazard on non-Apple GICv3 implementations.
+    # Drop it from the built-in cmdline.
+    sedargs+=( -e 's| irqchip\.gicv3_pseudo_nmi=1||' )
 
     # --no-btf fallback: drop BTF entirely instead of wrapping pahole
     if [ "$NO_BTF" -eq 1 ]; then
