@@ -71,6 +71,19 @@ static int get_desp_index(int id)
 		if (leds_info->leds[i]->connector_id < 0) {
 			struct mt_led_data *led_dat = container_of(leds_info->leds[i],
 				struct mt_led_data, desp);
+
+			/*
+			 * ares: a descriptor can be in the table without its
+			 * callback (published at parse time, owner never got to
+			 * set it, e.g. a probe that deferred).  Calling through
+			 * NULL used to be turned into a data abort at -4 by the
+			 * KCFI hash check.
+			 */
+			if (!led_dat->mtk_conn_id_get) {
+				pr_notice("leds[%d] has no conn_id callback, skip\n", i);
+				i++;
+				continue;
+			}
 			led_dat->mtk_conn_id_get(led_dat, led_dat->desp.index);
 			leds_info->leds[i]->connector_id = led_dat->conf.connector_id;
 		}

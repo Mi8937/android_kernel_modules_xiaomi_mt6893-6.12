@@ -26,7 +26,7 @@ obj-m += leds-mtk-disp.o
 obj-m += leds-mtk.o
 
 # xaga: platform module wiring
-obj-m += leds-mtk-pwm.o
+obj-$(CONFIG_LEDS_MTK_PWM) += leds-mtk-pwm.o
 
 # xaga: platform module wiring
 obj-m += regulator-vibrator.o
