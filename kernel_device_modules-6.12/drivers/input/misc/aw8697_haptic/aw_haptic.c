@@ -46,9 +46,9 @@
  ******************************************************/
 #ifdef	ENABLE_PIN_CONTROL
 static const char *const pctl_names[] = {
-	"awinic_reset_reset",
-	"awinic_reset_active",
-	"awinic_interrupt_active",
+	"aw8697_reset_reset",
+	"aw8697_reset_active",
+	"aw8697_interrupt_active",
 };
 #endif
 
@@ -332,7 +332,7 @@ exit:
 
 static int awinic_set_interrupt(struct awinic *awinic)
 {
-	int rc = awinic_select_pin_ctl(awinic, "awinic_interrupt_active");
+	int rc = awinic_select_pin_ctl(awinic, "aw8697_interrupt_active");
 	return rc;
 }
 #endif
@@ -349,19 +349,19 @@ static int awinic_control_rest_pin(struct awinic *awinic)
 {
 	int ret = 0;
 
-	ret = awinic_select_pin_ctl(awinic, "awinic_reset_active");
+	ret = awinic_select_pin_ctl(awinic, "aw8697_reset_active");
 	if (ret < 0) {
 		aw_err("%s select reset failed!\n", __func__);
 		return ret;
 	}
 	usleep_range(5000, 5500);
-	ret = awinic_select_pin_ctl(awinic, "awinic_reset_reset");
+	ret = awinic_select_pin_ctl(awinic, "aw8697_reset_reset");
 	if (ret < 0) {
 		aw_err("%s select reset failed!\n", __func__);
 		return ret;
 	}
 	usleep_range(5000, 5500);
-	ret = awinic_select_pin_ctl(awinic, "awinic_reset_active");
+	ret = awinic_select_pin_ctl(awinic, "aw8697_reset_active");
 	usleep_range(8000, 8500);
 	if (ret < 0) {
 		aw_err("%s select reset failed!\n", __func__);
@@ -534,7 +534,7 @@ static int awinic_i2c_probe(struct i2c_client *i2c)
 	input_dev = devm_input_allocate_device(&i2c->dev);
 	if (!input_dev)
 		return -ENOMEM;
-	input_dev->name = "awinic_haptic";
+	input_dev->name = "aw8697_haptic";
 	awinic->dev = &i2c->dev;
 	awinic->i2c = i2c;
 	device_init_wakeup(awinic->dev, true);
@@ -674,6 +674,7 @@ static int awinic_i2c_probe(struct i2c_client *i2c)
 		aw8697_vibrator_init(awinic->aw8697);
 		aw8697_haptic_init(awinic->aw8697);
 		aw8697_ram_init(awinic->aw8697);
+
 
 		CUSTOME_WAVE_ID = awinic->aw8697->info.effect_max;
 
@@ -933,7 +934,7 @@ static const struct i2c_device_id awinic_i2c_id[] = {
 MODULE_DEVICE_TABLE(i2c, awinic_i2c_id);
 
 static const struct of_device_id aw_dt_match[] = {
-	{.compatible = "awinic,awinic_haptic"},
+	{.compatible = "awinic,aw8697_haptic"},
 	{},
 };
 
@@ -947,6 +948,7 @@ static struct i2c_driver awinic_i2c_driver = {
 	.remove = awinic_i2c_remove,
 	.id_table = awinic_i2c_id,
 };
+
 
 static int __init awinic_i2c_init(void)
 {

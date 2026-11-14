@@ -511,6 +511,21 @@ static void aw8697_ram_loaded(const struct firmware *cont, void *context)
 	aw8697_rtp_update(aw8697);
 }
 
+static void aw8697_ram_update_sync(struct aw8697 *aw8697)
+{
+	const struct firmware *cont = NULL;
+
+	if (aw8697->ram_init)
+		return;
+
+	if (request_firmware(&cont, awinic_ram_name, aw8697->dev)) {
+		dev_err(aw8697->dev, "cannot load %s\n", awinic_ram_name);
+		return;
+	}
+
+	aw8697_ram_loaded(cont, aw8697);
+}
+
 static int aw8697_ram_update(struct aw8697 *aw8697)
 {
 	aw8697->ram_init = 0;
@@ -2429,6 +2444,12 @@ static void aw8697_vibrator_work_routine(struct work_struct *work)
 	aw_info("%s: effect_id=%d state=%d activate_mode=%d duration=%d\n",
 		__func__, aw8697->effect_id, aw8697->state,
 		aw8697->activate_mode, aw8697->duration);
+	dev_info(aw8697->dev, "DBG worker: effect_id=%d state=%d mode=%d dur=%d ram_init=%d rtp_init=%d",
+		 aw8697->effect_id, aw8697->state, aw8697->activate_mode,
+		 aw8697->duration, aw8697->ram_init, aw8697->rtp_init);
+	if (!aw8697->ram_init)
+		aw8697_ram_update_sync(aw8697);
+
 	mutex_lock(&aw8697->lock);
 	aw8697_haptic_upload_lra(aw8697, AW8697_F0_CALI_LRA);
 	aw8697_haptic_stop(aw8697);
@@ -2641,61 +2662,61 @@ int aw8697_parse_dt(struct device *dev, struct aw8697 *aw8697,
 	struct qti_hap_effect *effect;
 	int rc = 0, tmp, i = 0, j;
 
-	val = of_property_read_u32(np, "aw8697_vib_mode", &aw8697->info.mode);
+	val = of_property_read_u32(np, "vib_mode", &aw8697->info.mode);
 	if (val != 0)
-		aw_info("aw8697_vib_mode not found\n");
-	val = of_property_read_u32(np, "aw8697_vib_f0_pre",
+		aw_info("vib_mode not found\n");
+	val = of_property_read_u32(np, "vib_f0_pre",
 				   &aw8697->info.f0_pre);
 	if (val != 0)
-		aw_info("aw8697_vib_f0_pre not found\n");
+		aw_info("vib_f0_pre not found\n");
 	val =
-	    of_property_read_u32(np, "aw8697_vib_f0_cali_percen",
+	    of_property_read_u32(np, "vib_f0_cali_percen",
 				 &aw8697->info.f0_cali_percen);
 	if (val != 0)
-		aw_info("aw8697_vib_f0_cali_percen not found\n");
+		aw_info("vib_f0_cali_percen not found\n");
 	val =
-	    of_property_read_u32(np, "aw8697_vib_cont_drv_lev",
+	    of_property_read_u32(np, "vib_cont_drv_lev",
 				 &aw8697->info.cont_drv_lvl);
 	if (val != 0)
-		aw_info("aw8697_vib_cont_drv_lev not found\n");
+		aw_info("vib_cont_drv_lev not found\n");
 	val =
-	    of_property_read_u32(np, "aw8697_vib_cont_drv_lvl_ov",
+	    of_property_read_u32(np, "vib_cont_drv_lvl_ov",
 				 &aw8697->info.cont_drv_lvl_ov);
 	if (val != 0)
-		aw_info("aw8697_vib_cont_drv_lvl_ov not found\n");
-	val = of_property_read_u32(np, "aw8697_vib_cont_td",
+		aw_info("vib_cont_drv_lvl_ov not found\n");
+	val = of_property_read_u32(np, "vib_cont_td",
 				   &aw8697->info.cont_td);
 	if (val != 0)
-		aw_info("aw8697_vib_cont_td not found\n");
+		aw_info("vib_cont_td not found\n");
 	val =
-	    of_property_read_u32(np, "aw8697_vib_cont_zc_thr",
+	    of_property_read_u32(np, "vib_cont_zc_thr",
 				 &aw8697->info.cont_zc_thr);
 	if (val != 0)
-		aw_info("aw8697_vib_cont_zc_thr not found\n");
+		aw_info("vib_cont_zc_thr not found\n");
 	val =
-	    of_property_read_u32(np, "aw8697_vib_cont_num_brk",
+	    of_property_read_u32(np, "vib_cont_num_brk",
 				 &aw8697->info.cont_num_brk);
 	if (val != 0)
-		aw_info("aw8697_vib_cont_num_brk not found\n");
-	val = of_property_read_u32(np, "aw8697_vib_f0_coeff",
+		aw_info("vib_cont_num_brk not found\n");
+	val = of_property_read_u32(np, "vib_f0_coeff",
 				   &aw8697->info.f0_coeff);
 	if (val != 0)
-		aw_info("aw8697_vib_f0_coeff not found\n");
+		aw_info("vib_f0_coeff not found\n");
 
-	val = of_property_read_u32(np, "aw8697_vib_tset", &aw8697->info.tset);
+	val = of_property_read_u32(np, "vib_tset", &aw8697->info.tset);
 	if (val != 0)
 		aw_info("%s vib_tset not found\n", __func__);
-	val = of_property_read_u32(np, "aw8697_vib_r_spare",
+	val = of_property_read_u32(np, "vib_r_spare",
 				   &aw8697->info.r_spare);
 	if (val != 0)
 		aw_info("%s vib_r_spare not found\n", __func__);
-	val = of_property_read_u32_array(np, "aw8697_vib_bstdbg",
+	val = of_property_read_u32_array(np, "vib_bstdbg",
 					 bstdbg, ARRAY_SIZE(bstdbg));
 	if (val != 0)
 		aw_info("%s vib_bstdbg not found\n", __func__);
 	memcpy(aw8697->info.bstdbg, bstdbg, sizeof(bstdbg));
 
-	val = of_property_read_u32_array(np, "aw8697_vib_f0_trace_parameter",
+	val = of_property_read_u32_array(np, "vib_f0_trace_parameter",
 					 f0_trace_parameter,
 					 ARRAY_SIZE(f0_trace_parameter));
 	if (val != 0)
@@ -2703,7 +2724,7 @@ int aw8697_parse_dt(struct device *dev, struct aw8697 *aw8697,
 	memcpy(aw8697->info.f0_trace_parameter, f0_trace_parameter,
 	       sizeof(f0_trace_parameter));
 	val =
-	    of_property_read_u32_array(np, "aw8697_vib_bemf_config",
+	    of_property_read_u32_array(np, "vib_bemf_config",
 				       bemf_config,
 				       ARRAY_SIZE(bemf_config));
 	if (val != 0)
@@ -2711,24 +2732,24 @@ int aw8697_parse_dt(struct device *dev, struct aw8697 *aw8697,
 	memcpy(aw8697->info.bemf_config, bemf_config, sizeof(bemf_config));
 
 	val =
-	    of_property_read_u32_array(np, "aw8697_vib_trig_config",
+	    of_property_read_u32_array(np, "vib_trig_config",
 				       trig_config,
 				       ARRAY_SIZE(trig_config));
 	if (val != 0)
 		aw_info("%s vib_trig_config not found\n", __func__);
 	memcpy(aw8697->info.trig_config, trig_config, sizeof(trig_config));
 	val =
-	    of_property_read_u32(np, "aw8697_vib_bst_vol_default",
+	    of_property_read_u32(np, "vib_bst_vol_default",
 				 &aw8697->info.bst_vol_default);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_default not found\n", __func__);
 	val =
-	    of_property_read_u32(np, "aw8697_vib_bst_vol_ram",
+	    of_property_read_u32(np, "vib_bst_vol_ram",
 				 &aw8697->info.bst_vol_ram);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_ram not found\n", __func__);
 	val =
-	    of_property_read_u32(np, "aw8697_vib_bst_vol_rtp",
+	    of_property_read_u32(np, "vib_bst_vol_rtp",
 				 &aw8697->info.bst_vol_rtp);
 	if (val != 0)
 		aw_info("%s vib_bst_vol_rtp not found\n", __func__);
@@ -4452,6 +4473,88 @@ static DEVICE_ATTR(osc_save, S_IWUSR | S_IRUGO, aw8697_osc_cali_show,
 static DEVICE_ATTR(f0_value, S_IRUGO, aw8697_f0_value_show, NULL);
 static DEVICE_ATTR(custom_wave, S_IWUSR | S_IRUGO, aw8697_custom_wave_show,
 		   aw8697_custom_wave_store);
+void aw8697_load_calib_f0_data(struct aw8697 *aw8697, unsigned int f0)
+{
+	unsigned char reg_val = 0;
+	unsigned int f0_limit = 0;
+	char f0_cali_lra = 0;
+	int f0_cali_step = 0;
+
+	f0_limit = aw8697->f0;
+	if (aw8697->f0 * 100 <
+	    aw8697->info.f0_pre * (100 - aw8697->info.f0_cali_percen))
+		f0_limit = aw8697->info.f0_pre;
+	if (aw8697->f0 * 100 >
+	    aw8697->info.f0_pre * (100 + aw8697->info.f0_cali_percen))
+		f0_limit = aw8697->info.f0_pre;
+
+	if (f0_limit != aw8697->info.f0_pre) {
+		aw_info("%s: f0 on boot normal, no need to calib\n", __func__);
+		return;
+	}
+
+	aw_info("%s: f0 on boot failed, use factory data to calib\n", __func__);
+	f0_limit = f0;
+	if (f0 * 100 <
+	    aw8697->info.f0_pre * (100 - aw8697->info.f0_cali_percen))
+		f0_limit = aw8697->info.f0_pre;
+	if (f0 * 100 >
+	    aw8697->info.f0_pre * (100 + aw8697->info.f0_cali_percen))
+		f0_limit = aw8697->info.f0_pre;
+
+	f0_cali_step = 100000 * ((int)f0_limit - (int)aw8697->info.f0_pre) /
+		       ((int)f0_limit * 25);
+
+	if (f0_cali_step >= 0) {
+		if (f0_cali_step % 10 >= 5)
+			f0_cali_step = f0_cali_step / 10 + 1 + 32;
+		else
+			f0_cali_step = f0_cali_step / 10 + 32;
+	} else {
+		if (f0_cali_step % 10 <= -5)
+			f0_cali_step = 32 + (f0_cali_step / 10 - 1);
+		else
+			f0_cali_step = 32 + f0_cali_step / 10;
+	}
+
+	if (f0_cali_step > 31)
+		f0_cali_lra = (char)f0_cali_step - 32;
+	else
+		f0_cali_lra = (char)f0_cali_step + 32;
+
+	aw8697->f0_calib_data = (int)f0_cali_lra;
+
+	aw8697_i2c_write(aw8697, AW8697_REG_TRIM_LRA, (char)f0_cali_lra);
+	aw8697_i2c_read(aw8697, AW8697_REG_TRIM_LRA, &reg_val);
+	aw_info("%s trim_lra=0x%02x\n", __func__, reg_val);
+}
+
+static ssize_t aw8697_f0_cali_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct aw8697 *aw8697 = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", aw8697->f0);
+}
+
+static ssize_t aw8697_f0_cali_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct aw8697 *aw8697 = dev_get_drvdata(dev);
+	unsigned int val = 0;
+	int rc = kstrtouint(buf, 0, &val);
+
+	if (rc)
+		return rc;
+
+	aw8697_load_calib_f0_data(aw8697, val);
+
+	return count;
+}
+
+static DEVICE_ATTR(f0_cali, 0644, aw8697_f0_cali_show, aw8697_f0_cali_store);
+
 static struct attribute *aw8697_vibrator_attributes[] = {
 	&dev_attr_effect_id.attr,
 	&dev_attr_reg.attr,
@@ -4486,6 +4589,7 @@ static struct attribute *aw8697_vibrator_attributes[] = {
 	&dev_attr_f0_save.attr,
 	&dev_attr_f0_value.attr,
 	&dev_attr_custom_wave.attr,
+	&dev_attr_f0_cali.attr,
 	NULL
 };
 
