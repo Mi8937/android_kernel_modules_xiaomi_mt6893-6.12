@@ -198,11 +198,13 @@ struct GED_BRIDGE_OUT_BOOSTGPUFREQ {
 
 /* Bridge in structure for MONITOR3DFENCE */
 struct GED_BRIDGE_IN_MONITOR3DFENCE {
+	/*
+	 * Vendor ABI: exactly one int.  libged in /vendor was built
+	 * against this layout, and VALIDATE_ARG compares sizeof() against the
+	 * size the caller passes -- growing this struct makes every
+	 * MONITOR_3D_FENCE call fail with "expected: 20/4".
+	 */
 	int fd;
-	int pid;
-	int timeouts;
-	int dump_flag; // 1:dump 0:not_dump
-	GED_SWD_FENCE_TYPE eType;
 };
 
 /* Bridge out structure for MONITOR3DFENCE */
