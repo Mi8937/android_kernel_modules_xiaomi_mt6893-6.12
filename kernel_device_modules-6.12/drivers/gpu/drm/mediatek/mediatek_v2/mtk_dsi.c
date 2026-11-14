@@ -6566,6 +6566,16 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 
 	mtk_drm_crtc_wait_blank(mtk_crtc);
 
+#ifdef CONFIG_MI_DISP_NOTIFIER
+	if (new_doze_state)
+		blank = MI_DISP_DPMS_LP2;
+	else
+		blank = MI_DISP_DPMS_POWERDOWN;
+	g_notify_data.data = &blank;
+	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
+	mi_disp_notifier_call_chain(MI_DISP_DPMS_EARLY_EVENT, &g_notify_data);
+#endif
+
 	/* 1. If not doze mode, turn off backlight */
 	if (dsi->panel && ((!new_doze_state && !skip_panel_switch) || force_lcm_update)) {
 		if (drm_panel_disable(dsi->panel)) {
@@ -6678,13 +6688,7 @@ SKIP_WAIT_FRAME_DONE:
 	dsi->doze_enabled = new_doze_state;
 
 #ifdef CONFIG_MI_DISP_NOTIFIER
-	if (new_doze_state)
-		blank = MI_DISP_DPMS_LP2;
-	else
-		blank = MI_DISP_DPMS_POWERDOWN;
-	g_notify_data.data = &blank;
-	g_notify_data.disp_id = MI_DISPLAY_PRIMARY;
-	mi_disp_notifier_call_chain(MI_DISP_DPMS_EARLY_EVENT, &g_notify_data);
+	mi_disp_notifier_call_chain(MI_DISP_DPMS_EVENT, &g_notify_data);
 	mi_disp_feature_event_notify_by_type(mi_get_disp_id("primary"),
 		MI_DISP_EVENT_POWER, sizeof(blank), blank);
 #endif
