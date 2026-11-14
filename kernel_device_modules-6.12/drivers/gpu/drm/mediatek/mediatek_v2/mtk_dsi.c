@@ -10279,12 +10279,14 @@ static int mtk_dsi_ddic_handler_grp_write_by_gce(struct mtk_dsi *dsi,
 
 static void _mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 				struct cmdq_pkt *handle,
-				struct mipi_dsi_msg *msg)
+				struct mipi_dsi_msg *msg,
+				unsigned int cmd_idx)
 {
 	struct mtk_ddp_comp *comp = &dsi->ddp_comp;
 	struct mtk_drm_crtc *mtk_crtc = dsi->is_slave ?
 		dsi->master_dsi->ddp_comp.mtk_crtc : dsi->ddp_comp.mtk_crtc;
 	struct DSI_T0_INS t0, t1;
+	unsigned int slot_base = DISP_SLOT_READ_DDIC_BASE + cmd_idx * 0x10;
 	const char *tx_buf = msg->tx_buf;
 
 	if (mtk_crtc == NULL) {
@@ -10347,19 +10349,19 @@ static void _mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 
 	cmdq_pkt_mem_move(handle, comp->cmdq_base,
 		comp->regs_pa + DSI_RX_DATA0(dsi->driver_data),
-		mtk_get_gce_backup_slot_pa(mtk_crtc, DISP_SLOT_READ_DDIC_BASE),
+		mtk_get_gce_backup_slot_pa(mtk_crtc, slot_base),
 		CMDQ_THR_SPR_IDX3);
 	cmdq_pkt_mem_move(handle, comp->cmdq_base,
 		comp->regs_pa + DSI_RX_DATA1(dsi->driver_data),
-		mtk_get_gce_backup_slot_pa(mtk_crtc, DISP_SLOT_READ_DDIC_BASE + 1 * 0x4),
+		mtk_get_gce_backup_slot_pa(mtk_crtc, slot_base + 1 * 0x4),
 		CMDQ_THR_SPR_IDX3);
 	cmdq_pkt_mem_move(handle, comp->cmdq_base,
 		comp->regs_pa + DSI_RX_DATA2(dsi->driver_data),
-		mtk_get_gce_backup_slot_pa(mtk_crtc, DISP_SLOT_READ_DDIC_BASE + 2 * 0x4),
+		mtk_get_gce_backup_slot_pa(mtk_crtc, slot_base + 2 * 0x4),
 		CMDQ_THR_SPR_IDX3);
 	cmdq_pkt_mem_move(handle, comp->cmdq_base,
 		comp->regs_pa + DSI_RX_DATA3(dsi->driver_data),
-		mtk_get_gce_backup_slot_pa(mtk_crtc, DISP_SLOT_READ_DDIC_BASE + 3 * 0x4),
+		mtk_get_gce_backup_slot_pa(mtk_crtc, slot_base + 3 * 0x4),
 		CMDQ_THR_SPR_IDX3);
 	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DSI_RACK(dsi->driver_data),
 		0x1, 0x1);
@@ -10505,13 +10507,6 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 			0xff00ff00, ~0);
 	}
 
-	/* Todo: Support read multiple registers */
-	msg.type = cmd_msg->type[0];
-	msg.tx_len = cmd_msg->tx_len[0];
-	msg.tx_buf = cmd_msg->tx_buf[0];
-	msg.rx_len = cmd_msg->rx_len[0];
-	msg.rx_buf = cmd_msg->rx_buf[0];
-
 	if (dsi_mode == 0) { /* CMD mode LP */
 		cmdq_pkt_wait_no_clear(cmdq_handle,
 				mtk_crtc->gce_obj.event[EVENT_STREAM_EOF]);
@@ -10522,7 +10517,14 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 		/* Record Vblank start timestamp */
 		mtk_vblank_config_rec_start(mtk_crtc, cmdq_handle, READ_DDIC);
 
-		_mtk_mipi_dsi_read_gce(dsi, cmdq_handle, &msg);
+		for (i = 0; i < cmd_msg->tx_cmd_num; i++) {
+			msg.type = cmd_msg->type[i];
+			msg.tx_len = cmd_msg->tx_len[i];
+			msg.tx_buf = cmd_msg->tx_buf[i];
+			msg.rx_len = cmd_msg->rx_len[i];
+			msg.rx_buf = cmd_msg->rx_buf[i];
+			_mtk_mipi_dsi_read_gce(dsi, cmdq_handle, &msg, i);
+		}
 
 		cmdq_pkt_set_event(cmdq_handle,
 				mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
@@ -10537,10 +10539,18 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 
 		mtk_dsi_stop_vdo_mode(dsi, cmdq_handle);
 
-		if (is_bdg_supported())
-			_mtk_dsi_read_ddic_by6382(dsi, cmdq_handle, &msg, 0, NULL);
-		else
-			_mtk_mipi_dsi_read_gce(dsi, cmdq_handle, &msg);
+		for (i = 0; i < cmd_msg->tx_cmd_num; i++) {
+			msg.type = cmd_msg->type[i];
+			msg.tx_len = cmd_msg->tx_len[i];
+			msg.tx_buf = cmd_msg->tx_buf[i];
+			msg.rx_len = cmd_msg->rx_len[i];
+			msg.rx_buf = cmd_msg->rx_buf[i];
+			if (is_bdg_supported())
+				_mtk_dsi_read_ddic_by6382(dsi, cmdq_handle,
+							  &msg, i, NULL);
+			else
+				_mtk_mipi_dsi_read_gce(dsi, cmdq_handle, &msg, i);
+		}
 
 		mtk_dsi_start_vdo_mode(comp, cmdq_handle);
 		mtk_disp_mutex_trigger(comp->mtk_crtc->mutex[0], cmdq_handle);
@@ -10572,21 +10582,22 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 		goto done;
 	}
 
+	for (i = 0; i < cmd_msg->rx_cmd_num; i++) {
 	/* Copy slot data to data array */
 	reg_val = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
-			DISP_SLOT_READ_DDIC_BASE + 0 * 0x4));
+			DISP_SLOT_READ_DDIC_BASE + i * 0x10 + 0 * 0x4));
 	memcpy((void *)&read_data0,
 		&reg_val, sizeof(unsigned int));
 	reg_val = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
-			DISP_SLOT_READ_DDIC_BASE + 1 * 0x4));
+			DISP_SLOT_READ_DDIC_BASE + i * 0x10 + 1 * 0x4));
 	memcpy((void *)&read_data1,
 		&reg_val, sizeof(unsigned int));
 	reg_val = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
-			DISP_SLOT_READ_DDIC_BASE + 2 * 0x4));
+			DISP_SLOT_READ_DDIC_BASE + i * 0x10 + 2 * 0x4));
 	memcpy((void *)&read_data2,
 		&reg_val, sizeof(unsigned int));
 	reg_val = readl(mtk_get_gce_backup_slot_va(mtk_crtc,
-			DISP_SLOT_READ_DDIC_BASE + 3 * 0x4));
+			DISP_SLOT_READ_DDIC_BASE + i * 0x10 + 3 * 0x4));
 	memcpy((void *)&read_data3,
 		&reg_val, sizeof(unsigned int));
 
@@ -10620,39 +10631,39 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 			DDPMSG("DSI read long packet data exceeds 10 bytes\n");
 				recv_data_cnt = RT_MAX_NUM;
 		}
-		if (recv_data_cnt > msg.rx_len)
-			recv_data_cnt = msg.rx_len;
+		if (recv_data_cnt > cmd_msg->rx_len[i])
+			recv_data_cnt = cmd_msg->rx_len[i];
 
 		DDPINFO("DSI read long packet size: %d\n",
 			recv_data_cnt);
 		if (recv_data_cnt <= 4) {
-			memcpy((void *)msg.rx_buf,
+			memcpy((void *)cmd_msg->rx_buf[i],
 				(void *)&read_data1, recv_data_cnt);
 		} else if (recv_data_cnt <= 8) {
-			memcpy((void *)msg.rx_buf,
+			memcpy((void *)cmd_msg->rx_buf[i],
 				(void *)&read_data1, 4);
-			memcpy((void *)(msg.rx_buf + 4),
+			memcpy((void *)(cmd_msg->rx_buf[i] + 4),
 				(void *)&read_data2, recv_data_cnt - 4);
 		} else {
-			memcpy((void *)msg.rx_buf,
+			memcpy((void *)cmd_msg->rx_buf[i],
 					(void *)&read_data1, 4);
-			memcpy((void *)(msg.rx_buf + 4),
+			memcpy((void *)(cmd_msg->rx_buf[i] + 4),
 					(void *)&read_data2, 4);
-			memcpy((void *)(msg.rx_buf + 8),
+			memcpy((void *)(cmd_msg->rx_buf[i] + 8),
 				(void *)&read_data3, recv_data_cnt - 8);
 		}
 
 	} else if (packet_type == 0x11 || packet_type == 0x21) {
 		recv_data_cnt = 1;
-		memcpy((void *)msg.rx_buf,
+		memcpy((void *)cmd_msg->rx_buf[i],
 			(void *)&read_data0.byte1, recv_data_cnt);
 
 	} else if (packet_type == 0x12 || packet_type == 0x22) {
 		recv_data_cnt = 2;
-		if (recv_data_cnt > msg.rx_len)
-			recv_data_cnt = msg.rx_len;
+		if (recv_data_cnt > cmd_msg->rx_len[i])
+			recv_data_cnt = cmd_msg->rx_len[i];
 
-		memcpy((void *)msg.rx_buf,
+		memcpy((void *)cmd_msg->rx_buf[i],
 			(void *)&read_data0.byte1, recv_data_cnt);
 
 	} else if (packet_type == 0x02) {
@@ -10661,13 +10672,11 @@ int mtk_mipi_dsi_read_gce(struct mtk_dsi *dsi,
 		DDPPR_ERR("read return type is non-recognite, type = 0x%x\n",
 				packet_type);
 	}
-	msg.rx_len = recv_data_cnt;
+	cmd_msg->rx_len[i] = recv_data_cnt;
 	DDPINFO("[DSI]packet_type~recv_data_cnt = 0x%x~0x%x\n",
 			packet_type, recv_data_cnt);
 
-	/* Todo: Support read multiple registers */
-	cmd_msg->rx_len[0] = msg.rx_len;
-	cmd_msg->rx_buf[0] = msg.rx_buf;
+	}
 
 	/* Debug info */
 	for (i = 0; i < cmd_msg->rx_cmd_num; i++) {
@@ -10741,7 +10750,7 @@ int mtk_dsi_ddic_handler_read_by_gce(struct mtk_dsi *dsi,
 		cmdq_pkt_wfe(handle,
 				mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
 
-		_mtk_mipi_dsi_read_gce(dsi, handle, msg);
+		_mtk_mipi_dsi_read_gce(dsi, handle, msg, 0);
 
 		cmdq_pkt_set_event(handle,
 				mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
@@ -10753,7 +10762,7 @@ int mtk_dsi_ddic_handler_read_by_gce(struct mtk_dsi *dsi,
 
 		mtk_dsi_stop_vdo_mode(dsi, handle);
 
-		_mtk_mipi_dsi_read_gce(dsi, handle, msg);
+		_mtk_mipi_dsi_read_gce(dsi, handle, msg, 0);
 
 		mtk_dsi_start_vdo_mode(comp, handle);
 		mtk_disp_mutex_trigger(comp->mtk_crtc->mutex[0], handle);

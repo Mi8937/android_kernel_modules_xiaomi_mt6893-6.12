@@ -21,7 +21,10 @@
 #define ESD_CHECK_NUM 3
 #define MAX_TX_CMD_NUM 20
 #define MAX_RX_CMD_NUM 20
-#define READ_DDIC_SLOT_NUM 6
+/* one command needs 4 words (4 x DSI_RX_DATA regs); DT reads ESD_CHECK_NUM
+ * registers in one message, and the 4.19 driver sized this as
+ * 4 * MAX_RX_CMD_NUM.  6 words only fit a single command. */
+#define READ_DDIC_SLOT_NUM (4 * MAX_RX_CMD_NUM)
 #define READ_DDIC_SLOT_V2_NUM 66
 #define MAX_DYN_CMD_NUM 20
 #define MAX_TX_CMD_NUM_PACK 64
