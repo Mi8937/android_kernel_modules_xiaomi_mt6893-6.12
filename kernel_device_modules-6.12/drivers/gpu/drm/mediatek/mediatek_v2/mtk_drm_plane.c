@@ -388,6 +388,19 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
 	return -EINVAL;
 }
 
+/*
+ * A plane registered without a modifier list used to accept every modifier.
+ * The current DRM core instead installs a default { DRM_FORMAT_MOD_LINEAR }
+ * list, which rejects the AFBC modifier the composer attaches to compressed
+ * layers; the whole atomic commit then fails with -EINVAL.  Keep the format
+ * whitelist but accept any modifier.
+ */
+static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
+					   uint32_t format, uint64_t modifier)
+{
+	return true;
+}
+
 static const struct drm_plane_funcs mtk_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
@@ -397,6 +410,7 @@ static const struct drm_plane_funcs mtk_plane_funcs = {
 	.atomic_destroy_state = mtk_drm_plane_destroy_state,
 	.atomic_set_property = mtk_plane_atomic_set_property,
 	.atomic_get_property = mtk_plane_atomic_get_property,
+	.format_mod_supported = mtk_plane_format_mod_supported,
 };
 
 static int mtk_plane_atomic_check(struct drm_plane *plane,
