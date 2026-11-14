@@ -1158,6 +1158,17 @@ PYEOF
     echo "modules.load: $(wc -l < "$MODDIR/modules.load") entries"
     head -20 "$MODDIR/modules.load" | sed 's/^/    /'
 
+    # 6g-2. early firmware.  conninfra is loaded from this ramdisk by the
+    #       first stage init, before /vendor is mounted, so the config file it
+    #       reads through request_firmware_direct() has to live in the ramdisk.
+    local FWEXTRA
+    FWEXTRA="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/firmware-extra"
+    if [ -d "$FWEXTRA" ]; then
+        mkdir -p "$RD/lib/firmware"
+        cp -f "$FWEXTRA"/* "$RD/lib/firmware/" 2>/dev/null || true
+        echo "ramdisk firmware: $(ls "$RD/lib/firmware" 2>/dev/null | tr '\n' ' ')"
+    fi
+
     # 6h. repack.  Names are stored without a leading "./" to match the
     #     original archive (its first entry is "acct", not "./acct").
     ( cd "$RD" && find . -mindepth 1 -printf '%P\n' | cpio -o -H newc --quiet ) > "$WORK/ramdisk_new.cpio"
@@ -1174,6 +1185,10 @@ PYEOF
     # 6i. mirror the .ko into the on-disk ramdisk/ dir as well, so the modules
     #     are visible/editable from Windows and stay in sync if TIK5 repacks
     #     from the directory instead of the archive.
+    mkdir -p "$BOOT_DIR/ramdisk/lib/firmware"
+    if [ -d "$FWEXTRA" ]; then
+        cp -f "$FWEXTRA"/* "$BOOT_DIR/ramdisk/lib/firmware/" 2>/dev/null || true
+    fi
     mkdir -p "$BOOT_DIR/ramdisk/lib/modules"
     rm -f "$BOOT_DIR/ramdisk/lib/modules"/*.ko "$BOOT_DIR/ramdisk/lib/modules"/modules.* 2>/dev/null || true
     find "$MODDIR" -maxdepth 1 -name '*.ko' -exec cp -f {} "$BOOT_DIR/ramdisk/lib/modules/" \;
