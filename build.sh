@@ -11,7 +11,8 @@
 #   2. kernel Image    + Image.gz (gzip -n)
 #   3. modules         in-tree (=m, refreshes Module.symvers) + out-of-tree
 #                      (make M=) -> N x .ko
-#   4. DTS             mt6893.dtb (SoC base) + ares.dtbo (board overlay)
+#   4. DTS             mt6893.dtb (SoC base) + ares.dtbo (board overlay),
+#                      packed into $OUT/dts/dtbo.img by tools/mkdtboimg.py
 #   5. stage           llvm-strip --strip-debug, install into the BOOT RAMDISK
 #                      at lib/modules/, depmod, dependency-ordered modules.load
 #   6. bootdir         copy Image / mt6893.dtb / ares.dtbo into $BOOT_DIR and
@@ -850,7 +851,7 @@ missing_fixups() {
 }
 
 dts() {
-    log "5/7 DTS: mt6893.dtb (SoC base) + ares.dtbo (board overlay)"
+    log "5/7 DTS: mt6893.dtb (SoC base) + ares.dtbo (board overlay) -> dtbo.img"
     CUR_STEP=dts; CUR_LOG="$WORK/dts.log"; : > "$CUR_LOG"
     mkdir -p "$WORK/dts" "$OUT/dts"
     dtc_cpp "$DTS_DIR/mt6893.dts" "$WORK/dts/mt6893.dtb" \
@@ -897,6 +898,17 @@ dts() {
     fi
 
     cp "$WORK/dts/mt6893.dtb" "$WORK/dts/ares.dtbo" "$OUT/dts/"
+
+    # --- pack the overlay into a flashable dtbo image ----------------------
+    # The bootloader takes the overlay from the dtbo partition, so the plain
+    # .dtbo in $OUT/dts is not enough on its own; rebuild the image every run.
+    if ! python3 "$SCRIPT_DIR/tools/mkdtboimg.py" \
+            "$WORK/dts/ares.dtbo" "$OUT/dts/dtbo.img" >>"$CUR_LOG" 2>&1; then
+        echo "mkdtboimg.py failed" >>"$CUR_LOG"
+        dump_log "$CUR_LOG" dts 1; exit 1
+    fi
+    log_raw "dtbo image: $OUT/dts/dtbo.img ($(stat -c %s "$OUT/dts/dtbo.img") bytes)"
+
     ls -la "$WORK/dts/"
     printf '\033[1;90m  ok  %-10s (log: %s, %s lines)\033[0m\n' \
         "dts" "$CUR_LOG" "$(wc -l < "$CUR_LOG")"
