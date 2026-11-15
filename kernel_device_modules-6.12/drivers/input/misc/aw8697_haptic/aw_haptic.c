@@ -616,10 +616,6 @@ static int awinic_i2c_probe(struct i2c_client *i2c)
 		awinic->aw8697 = devm_kzalloc(&i2c->dev,
 					sizeof(struct aw8697), GFP_KERNEL);
 		if (awinic->aw8697 == NULL) {
-			if (gpio_is_valid(awinic->irq_gpio))
-				gpio_free(awinic->irq_gpio);
-			if (gpio_is_valid(awinic->reset_gpio))
-				gpio_free(awinic->reset_gpio);
 			devm_kfree(&i2c->dev, awinic);
 			awinic = NULL;
 			return -ENOMEM;
@@ -714,10 +710,6 @@ static int awinic_i2c_probe(struct i2c_client *i2c)
 		awinic->aw86927 = devm_kzalloc(&i2c->dev,
 					sizeof(struct aw86927), GFP_KERNEL);
 		if (awinic->aw86927 == NULL) {
-			if (gpio_is_valid(awinic->irq_gpio))
-				gpio_free(awinic->irq_gpio);
-			if (gpio_is_valid(awinic->reset_gpio))
-				gpio_free(awinic->reset_gpio);
 			devm_kfree(&i2c->dev, awinic);
 			awinic = NULL;
 			return -ENOMEM;
@@ -860,11 +852,7 @@ err_aw8697_parse_dt:
 		awinic->aw8697 = NULL;
 	}
 err_id:
-	if (gpio_is_valid(awinic->irq_gpio))
-		gpio_free(awinic->irq_gpio);
 err_irq_gpio_request:
-	if (gpio_is_valid(awinic->reset_gpio))
-		gpio_free(awinic->reset_gpio);
 err_reset_gpio_request:
 err_parse_dt:
 	device_init_wakeup(awinic->dev, false);
@@ -888,10 +876,6 @@ static void awinic_i2c_remove(struct i2c_client *i2c)
 
 		devm_free_irq(&i2c->dev, gpio_to_irq(awinic->aw8697->irq_gpio),
 			      awinic->aw8697);
-		if (gpio_is_valid(awinic->aw8697->irq_gpio))
-			gpio_free(awinic->aw8697->irq_gpio);
-		if (gpio_is_valid(awinic->aw8697->reset_gpio))
-			gpio_free(awinic->aw8697->reset_gpio);
 		if (awinic->aw8697 != NULL) {
 			flush_workqueue(awinic->aw8697->work_queue);
 			destroy_workqueue(awinic->aw8697->work_queue);
@@ -905,10 +889,6 @@ static void awinic_i2c_remove(struct i2c_client *i2c)
 
 		devm_free_irq(&i2c->dev, gpio_to_irq(awinic->aw86927->irq_gpio),
 			      awinic->aw86927);
-		if (gpio_is_valid(awinic->aw86927->irq_gpio))
-			gpio_free(awinic->aw86927->irq_gpio);
-		if (gpio_is_valid(awinic->aw86927->reset_gpio))
-			gpio_free(awinic->aw86927->reset_gpio);
 		if (awinic->aw86927 != NULL) {
 			flush_workqueue(awinic->aw86927->work_queue);
 			destroy_workqueue(awinic->aw86927->work_queue);
