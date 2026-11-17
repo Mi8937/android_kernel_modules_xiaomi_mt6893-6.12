@@ -1103,6 +1103,26 @@ static int bs_psy_get_property(struct power_supply *psy,
 	bm = (struct mtk_battery_manager *)power_supply_get_drvdata(psy);
 	bs_data = &bm->bs_data;
 
+	/* board: MTK algo is disabled on this board; the TI gauge (bms) is the
+	 * only valid source for these properties.
+	 */
+	if (bm->gm1 && bm->gm1->disableGM30 &&
+	    (psp == POWER_SUPPLY_PROP_CAPACITY ||
+	     psp == POWER_SUPPLY_PROP_VOLTAGE_NOW ||
+	     psp == POWER_SUPPLY_PROP_TEMP ||
+	     psp == POWER_SUPPLY_PROP_CURRENT_NOW ||
+	     psp == POWER_SUPPLY_PROP_STATUS)) {
+		struct power_supply *board_bms = power_supply_get_by_name("bms");
+		int board_ret = -ENODEV;
+
+		if (board_bms) {
+			board_ret = power_supply_get_property(board_bms, psp, val);
+			power_supply_put(board_bms);
+		}
+		if (!board_ret)
+			return 0;
+	}
+
 	/* gauge_get_property should check return value */
 	/* to avoid i2c suspend but query by other module */
 	switch (psp) {
@@ -1141,6 +1161,26 @@ static int bs_psy_get_property(struct power_supply *psy,
 			|| bm->bootmode == 5 || bm->bootmode == 6) {
 			val->intval = 75;
 			break;
+		}
+
+		/* board: MTK battery algo is disabled by DT (DISABLE_MTKBATTERY);
+		 * the real SOC comes from the external TI gauge ("bms").
+		 */
+		if (bm->gm1 && bm->gm1->disableGM30) {
+			struct power_supply *bms =
+				power_supply_get_by_name("bms");
+			union power_supply_propval v;
+
+			if (bms) {
+				if (!power_supply_get_property(bms,
+						POWER_SUPPLY_PROP_CAPACITY, &v) &&
+				    v.intval >= 0) {
+					val->intval = v.intval;
+					power_supply_put(bms);
+					break;
+				}
+				power_supply_put(bms);
+			}
 		}
 
 		if (bm->gm1->fixed_uisoc != 0xffff)
@@ -1915,8 +1955,18 @@ static int mtk_bm_probe(struct platform_device *pdev)
 	kthread_run(battery_manager_routine_thread, bm, "battery_manager_thread");
 
 	bm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev, "charger");
-	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy))
-		pr_err("[%s]Fail to get chg_psy!\n", __func__);
+	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy)) {
+		/* board: the board DT has no "charger" phandle; resolve by name */
+		bm->bs_data.chg_psy = power_supply_get_by_name("primary_chg");
+		if (!bm->bs_data.chg_psy)
+			bm->bs_data.chg_psy = power_supply_get_by_name("mtk-master-charger");
+		if (!bm->bs_data.chg_psy)
+			bm->bs_data.chg_psy = power_supply_get_by_name("charger");
+		if (bm->bs_data.chg_psy)
+			pr_info("[%s]chg_psy resolved by name\n", __func__);
+		else
+			pr_err("[%s]Fail to get chg_psy!\n", __func__);
+	}
 
 	bm_battery_service_init(bm);
 	mtk_bm_create_netlink(pdev);
