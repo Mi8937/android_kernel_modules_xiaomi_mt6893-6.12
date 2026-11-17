@@ -918,6 +918,11 @@ body_stage() {
     rm -rf "$MODDIR/$KVER"
     # 6a. out-of-tree modules
     find "$M" -name '*.ko' -exec cp -f {} "$MODDIR/" \;
+    # 6a1. never stage this one: it maps its SRAM window from a /chosen
+    #      property the bootloader does not provide here, so init fails while
+    #      its PM notifier stays registered and the first suspend crashes.
+    #      Nothing depends on its exported symbols.
+    rm -f "$MODDIR/log_store.ko"
     # 6b. in-tree =m modules that the out-of-tree modules link against (they
     #     are not inside Image).  mediatek-drm needs the two drm helpers,
     #     mt6375-adc needs the iio buffer pair, and the connectivity stack
