@@ -1064,7 +1064,8 @@ PYEOF
     python3 - "$MODDIR/modules.load" <<'PYEOF'
 import sys
 p = sys.argv[1]
-chain = ['mt6360-adc', 'mt635x-auxadc', 'pmic_lbat_service', 'rtc-mt6397',
+chain = ['mtk-lpm', 'mtk-lpm-plat-v1', 'mtk-lpm-plat-v2',
+         'mt6360-adc', 'mt635x-auxadc', 'pmic_lbat_service', 'rtc-mt6397',
          'mt6359p_battery', 'mtk_charger_algorithm_class', 'mt6360_pmu_chg',
          'mtk_charger_framework', 'mtk_battery_manager',
          'mtk_battery_oc_throttling']
