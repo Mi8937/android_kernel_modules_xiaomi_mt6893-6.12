@@ -10,3 +10,6 @@ obj-m += mt6375-auxadc.o
 
 # xaga: platform module wiring
 obj-m += mtk-spmi-pmic-adc.o
+
+obj-$(CONFIG_MEDIATEK_MT635X_AUXADC) += mt635x-auxadc.o
+obj-$(CONFIG_MEDIATEK_MT6360_AUXADC) += mt6360-adc.o
