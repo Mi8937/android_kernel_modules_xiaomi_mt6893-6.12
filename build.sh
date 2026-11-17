@@ -553,6 +553,10 @@ body_cfg_merge() {
 }
 body_cfg2() {
     ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 olddefconfig )
+    # Battery/charger bring-up: build the PMIC ADC block (the charger needs
+    # its channels) and the external gauge driver.
+    printf %s\\n%s\\n 'CONFIG_MEDIATEK_MT6360_AUXADC=m' \
+        'CONFIG_XMEXT_TI_GAUGE=m' >> "$OUT/.config"
 }
 
 config() {
@@ -1064,6 +1068,23 @@ for before, after in (('xhci-mtk-hcd-v2', 'mtu3'),):
 open(p, 'w').write('\n'.join(mods) + '\n')
 PYEOF
 
+    # 6g-ter2. Deterministic order for the battery/charger chain.  These
+    #     drivers find each other by power supply name or phandle at run
+    #     time, which depmod cannot express, so without this the battery
+    #     core can probe before its gauge or charger exists and then never
+    #     registers.
+    python3 - "$MODDIR/modules.load" <<'PYEOF'
+import sys
+p = sys.argv[1]
+chain = ['mt6360-adc', 'mt635x-auxadc', 'pmic_lbat_service', 'rtc-mt6397',
+         'mt6359p_battery', 'mtk_charger_algorithm_class', 'mt6360_pmu_chg',
+         'mtk_charger_framework', 'mtk_battery_manager',
+         'mtk_battery_oc_throttling']
+mods = [l.strip() for l in open(p) if l.strip()]
+present = [m for m in chain if m in mods]
+mods = [m for m in mods if m not in present] + present
+open(p, 'w').write("\n".join(mods) + "\n")
+PYEOF
     # 6g-ter. The connectivity stack goes last.  conninfra probes with
     #     platform_driver_probe(), which gives up with -ENODEV instead of
     #     deferring, so every supplier it needs (power domains, PMIC, EMI,
