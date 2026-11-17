@@ -10093,11 +10093,18 @@ static int mtk_drm_pm_notifier(struct notifier_block *notifier, unsigned long pm
 		wake_up_interruptible(&kernel_pm->wq);
 		return NOTIFY_OK;
 	case PM_POST_SUSPEND:
-#if !IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)
+		/* Release the commit path unconditionally.  A board may be built
+		 * with VCP support while running the VCP stub, which never sends
+		 * VCP_EVENT_RESUME; the first suspend would then latch the status
+		 * at KERNEL_PM_SUSPEND and every later atomic commit would block
+		 * in wait_event_interruptible(kernel_pm.wq) with the display off.
+		 * The VCP resume notification stays as an additional, idempotent
+		 * wake up.
+		 */
 		atomic_set(&kernel_pm->status, KERNEL_PM_RESUME);
 		wake_up_interruptible(&kernel_pm->wq);
-		DDPMSG("%s PM_POST_SUSPEND status(%d)\n", __func__, atomic_read(&kernel_pm->status));
-#endif
+		DDPMSG("%s PM_POST_SUSPEND status(%d)\n", __func__,
+			atomic_read(&kernel_pm->status));
 		return NOTIFY_OK;
 	}
 	return NOTIFY_DONE;
