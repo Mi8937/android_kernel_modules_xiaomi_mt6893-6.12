@@ -2641,8 +2641,8 @@ static int mtk_i2c_parse_dt(struct device_node *np, struct mtk_i2c *i2c)
 			   i2c->ch_offset_dma, i2c->ctrl_irq_sel, i2c->ctrl_rs_stop);
 	i2c->have_pmic = of_property_read_bool(np, "mediatek,have-pmic");
 	i2c->use_push_pull =
-	of_property_read_u32(np, "aed", &i2c->aed);
 		of_property_read_bool(np, "mediatek,use-push-pull");
+	of_property_read_u32(np, "aed", &i2c->aed);
 	of_property_read_u32(np, "scl-gpio-id", &i2c->scl_gpio_id);
 	of_property_read_u32(np, "sda-gpio-id", &i2c->sda_gpio_id);
 	i2c->wake_scp_check_en = of_property_read_bool(np, "mediatek,wake-scp-check-en");
@@ -2822,8 +2822,89 @@ static int mtk_i2c_runtime_resume(struct device *dev)
 	return ret;
 }
 
+/* board board workaround (boot.img only, no DT overlay update).
+ * i2c0: GPIO204/205 were measured at pin-function 2, leaving the bus dead
+ *       (every transfer -ETIMEDOUT with INTR_STAT=0).
+ * i2c9: carries the bq27z561 fuel gauge on this hardware revision; the vendor
+ *       board DT configured aed=0x1a plus internal pull-up, which the 6.12
+ *       pinctrl defaults do not provide.
+ */
+#define BOARD_GPIO_BASE		0x10005000
+#define BOARD_IOCFG_BR_BASE	0x11D10000
+#define BOARD_I2C0_BASE		0x11015000
+#define BOARD_I2C9_BASE		0x11cb1000
+
+static void board_pad_field(void __iomem *base, u32 off, u32 shift,
+			   u32 width, u32 val)
+{
+	void __iomem *r = base + off;
+	u32 v, m = ((1u << width) - 1) << shift;
+
+	val &= (1u << width) - 1;
+	v = readl(r);
+	writel((v & ~m) | (val << shift), r);
+}
+
+static void board_fix_i2c_pads(struct platform_device *pdev)
+{
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	void __iomem *gpio, *ioc;
+	u32 addr, v;
+
+	if (!res)
+		return;
+	addr = res->start;
+
+	if (addr == BOARD_I2C0_BASE) {
+		gpio = ioremap(BOARD_GPIO_BASE + 0x300 + (204 / 8) * 0x10, 4);
+		if (!gpio) {
+			dev_err(&pdev->dev, "board: i2c0 pad ioremap failed\n");
+			return;
+		}
+		v = readl(gpio);
+		v = (v & ~((0xfu << 16) | (0xfu << 20))) | (1u << 16) | (1u << 20);
+		writel(v, gpio);
+		iounmap(gpio);
+		dev_info(&pdev->dev, "board: i2c0 pads forced to SCL0/SDA0\n");
+		return;
+	}
+
+	if (addr != BOARD_I2C9_BASE)
+		return;
+
+	gpio = ioremap(BOARD_GPIO_BASE + 0x300 + (120 / 8) * 0x10, 4);
+	if (gpio) {
+		v = readl(gpio);
+		v = (v & ~((0xfu << 0) | (0xfu << 4))) | (1u << 0) | (1u << 4);
+		writel(v, gpio);
+		iounmap(gpio);
+	}
+
+	ioc = ioremap(BOARD_IOCFG_BR_BASE, 0x1000);
+	if (!ioc) {
+		dev_err(&pdev->dev, "board: i2c9 pad ioremap failed\n");
+		return;
+	}
+	board_pad_field(ioc, 0x70, 4, 1, 1);	/* IES  SCL9 */
+	board_pad_field(ioc, 0x70, 14, 1, 1);	/* IES  SDA9 */
+	board_pad_field(ioc, 0xb0, 4, 1, 1);	/* PU   SCL9 */
+	board_pad_field(ioc, 0xb0, 14, 1, 1);	/* PU   SDA9 */
+	board_pad_field(ioc, 0x90, 4, 1, 0);	/* PD   SCL9 off */
+	board_pad_field(ioc, 0x90, 14, 1, 0);	/* PD   SDA9 off */
+	board_pad_field(ioc, 0xf0, 15, 1, 1);	/* SMT  SCL9 */
+	board_pad_field(ioc, 0xf0, 23, 1, 1);	/* SMT  SDA9 */
+	board_pad_field(ioc, 0x10, 15, 3, 4);	/* DRV  SCL9 */
+	board_pad_field(ioc, 0x20, 6, 3, 4);	/* DRV  SDA9 */
+	board_pad_field(ioc, 0xe0, 10, 2, 1);	/* RSEL SCL9 */
+	board_pad_field(ioc, 0xe0, 22, 2, 1);	/* RSEL SDA9 */
+	iounmap(ioc);
+	dev_info(&pdev->dev, "board: i2c9 pads forced to SCL9/SDA9 + pull-up\n");
+}
+
 static int mtk_i2c_probe(struct platform_device *pdev)
 {
+	board_fix_i2c_pads(pdev);
+
 	int ret = 0;
 	struct mtk_i2c *i2c;
 	struct clk *clk;
@@ -2879,6 +2960,22 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	}
 
 	ret = mtk_i2c_parse_dt(pdev->dev.of_node, i2c);
+
+	/* board: the board overlay sets aed = 0x1a on the gauge bus (i2c9);
+	 * the overlay is not flashed, so apply the same analog glitch filter here.
+	 */
+	if (!i2c->aed) {
+		struct resource *r9 = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+
+		if (r9 && r9->start == BOARD_I2C9_BASE) {
+			i2c->aed = 0x1a;
+			/* the vendor board DT sets ch_offset_default = 0x100 on this
+			 * controller; the ported DT lost it, so every transfer hit
+			 * channel 0 and timed out.
+			 */
+			i2c->ch_offset_i2c = 0x100;
+		}
+	}
 	if (ret)
 		return -EINVAL;
 #ifdef CONFIG_FPGA_EARLY_PORTING
