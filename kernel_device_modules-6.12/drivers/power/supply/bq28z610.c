@@ -1259,7 +1259,13 @@ static void fg_update_status(struct bq_fg_chip *bq)
 			bq->ui_soc = bq->rsoc;
 			goto out;
 		}
-		bq->ui_soc = bq_battery_soc_smooth_tracking_new(bq, bq->raw_soc, bq->rsoc, bq->ibat);
+		/* board: the tracking helper returns a bogus 100 at boot; trust rsoc */
+		{
+			int board_soc = bq_battery_soc_smooth_tracking_new(bq, bq->raw_soc,
+							  bq->rsoc, bq->ibat);
+
+			bq->ui_soc = (board_soc > 0 && board_soc < 100) ? board_soc : bq->rsoc;
+		}
 
 		goto out;
 		temp_soc = bq_battery_soc_smooth_tracking(bq, bq->raw_soc, bq->rsoc, bq->tbat, bq->ibat);
@@ -2256,7 +2262,8 @@ static int fg_parse_dt(struct bq_fg_chip *bq)
 	int ret = 0, size = 0;
 
 	bq->max_chg_power_120w = of_property_read_bool(node, "max_chg_power_120w");
-	bq->enable_shutdown_delay = of_property_read_bool(node, "enable_shutdown_delay");
+	bq->enable_shutdown_delay = of_property_read_bool(node, "enable_shutdown_delay") ||
+		of_property_read_bool(node, "bq,shutdown-delay-enable");
 
 #if  defined (CONFIG_TARGET_PRODUCT_YUECHU)
         bq->slave_connect_gpio = of_get_named_gpio(node, "slave_connect_gpio", 0);
@@ -2299,6 +2306,8 @@ static int fg_parse_dt(struct bq_fg_chip *bq)
 		fg_err("%s failed to parse soc_gap_1s\n", bq->log_tag);
 
 	of_get_property(node, "soc_decimal_rate", &size);
+	if (!size)
+		of_get_property(node, "bq,soc_decimal_rate", &size);
 	if (size) {
 		bq->dec_rate_seq = devm_kzalloc(bq->dev,
 				size, GFP_KERNEL);
@@ -2309,8 +2318,12 @@ static int fg_parse_dt(struct bq_fg_chip *bq)
 				fg_err("%s invalid soc decimal rate seq\n", bq->log_tag);
 				return -EINVAL;
 			}
-			of_property_read_u32_array(node,
+			if (of_property_read_u32_array(node,
 					"soc_decimal_rate",
+					bq->dec_rate_seq,
+					bq->dec_rate_len))
+				of_property_read_u32_array(node,
+					"bq,soc_decimal_rate",
 					bq->dec_rate_seq,
 					bq->dec_rate_len);
 		} else {
@@ -2318,7 +2331,10 @@ static int fg_parse_dt(struct bq_fg_chip *bq)
 		}
 	}
 
-	return ret;
+	/* board: the ported DT lacks optional vendor props; keep probe alive */
+	if (ret < 0)
+		pr_info("%s: fg_parse_dt ret=%d (tolerated)\n", __func__, ret);
+	return 0;
 }
 
 static int fg_check_device(struct bq_fg_chip *bq)
@@ -2408,6 +2424,16 @@ static int fg_check_device(struct bq_fg_chip *bq)
 
 static int fg_probe(struct i2c_client *client)
 {
+	/* board: the DT declares the same gauge on i2c0 (0-0055) for early boards
+	 * and on i2c9 (9-0055) for this revision. i2c0 has no chip and every
+	 * transfer there costs a 2 s timeout, which stalls module load long
+	 * enough to trip the soft-lockup watchdog (random reboots).
+	 */
+	if (client->adapter && client->adapter->nr == 0) {
+		dev_info(&client->dev, "board: skipping gauge on i2c0 (not populated)\n");
+		return -ENODEV;
+	}
+
 	struct bq_fg_chip *bq;
 	int ret = 0;
 	char *name = NULL;
@@ -2542,12 +2568,17 @@ static void fg_shutdown(struct i2c_client *client)
 
 static struct of_device_id fg_match_table[] = {
 	{.compatible = "bq28z610",},
+	/* board: board uses TI bq27z561 on i2c0/i2c9 (see board-mt6893.dtsi) */
+	{.compatible = "ti,bq27z561_i2c0",},
+	{.compatible = "ti,bq27z561_i2c9",},
 	{},
 };
 MODULE_DEVICE_TABLE(of, fg_match_table);
 
 static const struct i2c_device_id fg_id[] = {
 	{ "bq28z610", 0 },
+	{ "bq27z561_i2c0", 0 },
+	{ "bq27z561_i2c9", 0 },
 	{},
 };
 MODULE_DEVICE_TABLE(i2c, fg_id);
