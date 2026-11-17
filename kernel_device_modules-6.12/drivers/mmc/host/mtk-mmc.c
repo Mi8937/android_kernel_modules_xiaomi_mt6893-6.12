@@ -5218,6 +5218,16 @@ static int __maybe_unused msdc_suspend(struct device *dev)
 	u32 val = 0;
 	int ret = 0;
 
+	/* The controller is usually runtime suspended by the time the host
+	 * device suspends: the autosuspend delay is short, while the platform
+	 * needs about a second to tear down the display stack.  Its register
+	 * block is then unclocked, so neither the command queue quiesce nor the
+	 * interrupt clear below may touch it - a read raises a synchronous
+	 * external abort and reboots the device.  Nothing can be pending in a
+	 * powered off block, and the queue was quiesced when it was suspended.
+	 */
+	if (pm_runtime_suspended(dev))
+		return 0;
 	if (mmc->caps2 & MMC_CAP2_CQE) {
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MMC_MTK_SW_CQHCI)
 		if (host->swcq_host)
