@@ -24,7 +24,7 @@ mtk_pd_charging-objs := mtk_pd.o mtk_pd_hal.o
 #obj-$(CONFIG_BATTERY_MT6359P) += mt6359p_battery.o
 #obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360) += mt6360_charger.o
 #obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6370)	+= mt6370-charger.o
-#obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360)	+= mt6360_pmu_chg.o
+obj-$(CONFIG_DEVICE_MODULES_CHARGER_MT6360)	+= mt6360_pmu_chg.o
 #obj-$(CONFIG_CHARGER_MT6362)	+= mt6362-chg.o
 #obj-$(CONFIG_CHARGER_MT6375)	+= mt6375-charger.o
 #obj-$(CONFIG_CHARGER_MT6379)	+= mt6379-chg.o
@@ -86,3 +86,8 @@ obj-m += mt6375-charger.o
 ifeq ($(CONFIG_XM_PD_MANAGER)$(CONFIG_XM_QC_MANAGER),)
 obj-m += pmic_voter.o
 endif
+
+# MTK battery manager + mt6359p gauge (mtk_battery.c/algo/coulomb/daemon)
+mtk_battery_manager-objs := mtk-battery-manager.o mtk_battery_interface.o
+mt6359p_battery-objs := mtk_battery.o mtk_battery_algo.o mtk_battery_coulomb_service.o mtk_battery_daemon.o mtk_battery_interface.o mt6359p-gauge.o
+obj-$(CONFIG_BATTERY_MT6359P) += mtk_battery_manager.o mt6359p_battery.o
