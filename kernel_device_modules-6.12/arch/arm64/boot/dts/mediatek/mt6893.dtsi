@@ -1425,7 +1425,7 @@ cpus {
 		masp@1000a000 {
 			compatible = "mediatek,masp";
 			reg = <0 0x1000a000 0 0x1000>;
-			interrupts = <GIC_SPI 230 IRQ_TYPE_LEVEL_HIGH>;
+			interrupts = <GIC_SPI 230 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
 
 		security_ao@1001a000 {
@@ -1657,7 +1657,7 @@ cpus {
 				<0 0x10027f00 0 0x00008c>,
 				<0 0x10029000 0 0x000100>;
 			reg-names = "pmif", "pmifmpu", "spmimst";
-			interrupts = <GIC_SPI 221 IRQ_TYPE_LEVEL_HIGH>;
+			interrupts = <GIC_SPI 221 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "pmif_irq";
 			irq-event-en = <0x0 0x0 0x00300000 0x00000100 0x0>;
 			clocks = <&infracfg_ao_clk CLK_IFRAO_PMIC_AP>,
@@ -4551,7 +4551,7 @@ cpus {
         dip_b0@15821000 {
             compatible = "mediatek,dip2";
             reg = <0 0x15821000 0 0xc000>;
-            interrupts = <GIC_SPI 351 IRQ_TYPE_LEVEL_HIGH>;
+            interrupts = <GIC_SPI 351 IRQ_TYPE_LEVEL_HIGH 0>;
         };
 
         dip_b1@15822000 {
@@ -5978,7 +5978,7 @@ cpus {
 			compatible = "mediatek,seninf_top";
 			reg = <0 0x1a004000 0 0x1000>;
 	#if 0
-			interrupts = <GIC_SPI 251 IRQ_TYPE_LEVEL_LOW>;
+			interrupts = <GIC_SPI 251 IRQ_TYPE_LEVEL_LOW 0>;
 	#endif
 			power-domains = <&scpsys MT6893_POWER_DOMAIN_CAM>;
 			mediatek,platform = "mt6893";
