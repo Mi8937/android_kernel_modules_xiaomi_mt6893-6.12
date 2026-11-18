@@ -373,8 +373,9 @@ cpus {
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <227>;
-			cpu-idle-states = <&cpuoff_l &clusteroff_l
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu1: cpu@001 {
@@ -386,8 +387,9 @@ cpus {
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <227>;
-			cpu-idle-states = <&cpuoff_l &clusteroff_l
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu2: cpu@002 {
@@ -399,8 +401,9 @@ cpus {
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <227>;
-			cpu-idle-states = <&cpuoff_l &clusteroff_l
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu3: cpu@003 {
@@ -412,8 +415,9 @@ cpus {
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <227>;
-			cpu-idle-states = <&cpuoff_l &clusteroff_l
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu4: cpu@100 {
@@ -425,8 +429,9 @@ cpus {
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <876>;
-			cpu-idle-states = <&cpuoff_b &clusteroff_b
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu5: cpu@101 {
@@ -438,8 +443,9 @@ cpus {
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <876>;
-			cpu-idle-states = <&cpuoff_b &clusteroff_b
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu6: cpu@102 {
@@ -451,8 +457,9 @@ cpus {
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <876>;
-			cpu-idle-states = <&cpuoff_b &clusteroff_b
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu7: cpu@200 {
@@ -464,8 +471,9 @@ cpus {
 			operating-points-v2 = <&cluster2_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <1024>;
-			cpu-idle-states = <&cpuoff_b &clusteroff_b
-						&mcusysoff &s2idle>;
+			/* Deep idle states are not usable here: the platform
+			 * never returns from them, so the CPUs stay at WFI.
+			 */
 		};
 
 		cpu-map {
