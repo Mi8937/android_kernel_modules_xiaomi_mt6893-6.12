@@ -150,6 +150,15 @@ void _wake_up_charger(struct mtk_charger *info)
 	wake_up_interruptible(&info->wait_que);
 }
 
+static struct mtk_charger *mtk_charger_ctx;
+
+void mtk_charger_wake_up(void)
+{
+	if (mtk_charger_ctx)
+		_wake_up_charger(mtk_charger_ctx);
+}
+EXPORT_SYMBOL(mtk_charger_wake_up);
+
 bool is_disable_charger(struct mtk_charger *info)
 {
 	if (info == NULL)
@@ -4103,6 +4112,7 @@ static int mtk_charger_probe(struct platform_device *pdev)
 
 	init_waitqueue_head(&info->wait_que);
 	info->polling_interval = CHARGING_INTERVAL;
+	mtk_charger_ctx = info;
 	mtk_charger_init_timer(info);
 #ifdef CONFIG_PM
 	if (register_pm_notifier(&info->pm_notifier)) {

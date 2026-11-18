@@ -31,6 +31,8 @@
 
 #include <linux/mfd/mt6360-private.h>
 
+extern void mtk_charger_wake_up(void);
+
 static bool dbg_log_en = true;
 module_param(dbg_log_en, bool, 0644);
 #define mt_dbg(dev, fmt, ...) \
@@ -2228,6 +2230,15 @@ static irqreturn_t mt6360_pmu_pwr_rdy_evt_handler(int irq, void *data)
 		return ret;
 	pwr_rdy = (regval & MT6360_PWR_RDY_EVT_MASK);
 	dev_info(mci->dev, "%s: pwr_rdy = %d\n", __func__, pwr_rdy);
+
+	/*
+	 * Cable in and out are the events users notice; publish the new
+	 * state here and wake the charger state machine so it reacts at
+	 * once instead of on the next polling round.
+	 */
+	mci->pwr_rdy = pwr_rdy;
+	power_supply_changed(mci->psy);
+	mtk_charger_wake_up();
 
 	return IRQ_HANDLED;
 }
