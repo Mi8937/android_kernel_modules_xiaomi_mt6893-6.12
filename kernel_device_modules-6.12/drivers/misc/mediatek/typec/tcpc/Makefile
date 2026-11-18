@@ -28,3 +28,7 @@ obj-m += tcpci_late_sync.o
 
 # xaga: platform module wiring
 obj-m += tcpc_mt6375.o
+
+# the charger on this board is a mt6360, so its type-c port
+# controller has to be built as well
+obj-m += tcpc_mt6360.o

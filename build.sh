@@ -1080,7 +1080,10 @@ chain = ['mtk-lpm', 'mtk-lpm-plat-v1',
          'mt6360-adc', 'mt635x-auxadc', 'pmic_lbat_service', 'rtc-mt6397',
          'mt6359p_battery', 'mtk_charger_algorithm_class', 'mt6360_pmu_chg',
          'mtk_charger_framework', 'mtk_battery_manager',
-         'mtk_battery_oc_throttling']
+         'mtk_battery_oc_throttling',
+         # the type-c port controller binds late on purpose: it needs
+         # the tcpc core and the charger classes to exist first
+         'tcpc_mt6360']
 mods = [l.strip() for l in open(p) if l.strip()]
 present = [m for m in chain if m in mods]
 mods = [m for m in mods if m not in present] + present
