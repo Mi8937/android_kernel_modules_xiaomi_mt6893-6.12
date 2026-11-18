@@ -353,3 +353,19 @@ int __init lpm_model_suspend_init(void)
 
 	return 0;
 }
+
+/*
+ * The modem sleep counters are read from the modem shared memory and are
+ * only used to print a summary of the last suspend.  Keep the buffer and
+ * the accessor here so the platform module resolves them on its own,
+ * without pulling the modem driver into the low power module.
+ */
+struct md_sleep_status before_md_sleep_status;
+struct md_sleep_status after_md_sleep_status;
+
+void get_md_sleep_time(struct md_sleep_status *md_data)
+{
+	if (md_data)
+		memset(md_data, 0, sizeof(*md_data));
+}
+
