@@ -2873,7 +2873,20 @@ static int mt6360_charger_get_online(struct mt6360_chg_info *mci, int *val)
 	int ret;
 
 	if (IS_ENABLED(CONFIG_TCPC_CLASS)) {
+		bool uvp = false;
+
 		*val = atomic_read(&mci->tcpc_attach);
+		/*
+		 * A legacy A-to-C cable leaves CC open, so the type-c port
+		 * controller never reports an attach even though the charger
+		 * sees vbus.  Fall back to the vbus detect status the
+		 * charger itself provides in that case.
+		 */
+		if (!*val) {
+			ret = mt6360_get_chrdet_ext_stat(mci, &uvp);
+			if (ret >= 0 && uvp)
+				*val = 1;
+		}
 	} else {
 		/*uvp_d_stat=true => vbus_on=1*/
 		ret = mt6360_get_chrdet_ext_stat(mci, (bool *)val);
