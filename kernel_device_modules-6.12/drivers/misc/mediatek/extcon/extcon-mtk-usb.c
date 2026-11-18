@@ -725,8 +725,20 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	/* usb role switch */
 	extcon->role_sw = usb_role_switch_get(extcon->dev);
 	if (IS_ERR(extcon->role_sw)) {
-		dev_err(dev, "failed to get usb role\n");
-		return PTR_ERR(extcon->role_sw);
+		int role_err = PTR_ERR(extcon->role_sw);
+
+		/*
+		 * Nothing registers a role switch on this platform.  The
+		 * cable state alone is enough for charger detection, so
+		 * carry on without it instead of staying in probe defer.
+		 */
+		if (role_err == -EPROBE_DEFER || role_err == -ENODEV) {
+			dev_notice(dev, "no usb role switch, continue without it\n");
+			extcon->role_sw = NULL;
+		} else {
+			dev_err(dev, "failed to get usb role\n");
+			return role_err;
+		}
 	}
 
 	/* initial usb role */
