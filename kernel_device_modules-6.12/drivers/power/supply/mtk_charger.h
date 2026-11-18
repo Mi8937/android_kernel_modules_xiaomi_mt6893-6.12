@@ -13,7 +13,10 @@
 #include <linux/power_supply.h>
 #include "mtk_smartcharging.h"
 
-#define CHARGING_INTERVAL 10
+/* the charger has no cable detect interrupt, so the state machine polls;
+ * keep the period short so a cable is reported promptly
+ */
+#define CHARGING_INTERVAL 2
 #define CHARGING_FULL_INTERVAL 20
 
 #define CHRLOG_ERROR_LEVEL	1
