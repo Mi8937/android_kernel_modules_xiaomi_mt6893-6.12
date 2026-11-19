@@ -993,6 +993,12 @@ body_stage() {
      #   runs, so modules.dep and the generated modules.load never mention it.
      #   It is still built in the out-of-tree step, just not staged here.
      rm -f "$MODDIR"/regulator-vibrator.ko
+    # 6c-quater. The type-c port controller probes badly when it is loaded
+    #   during boot, so it is not placed on modules.load.  The file stays in
+    #   the image and is loaded by a late boot script instead.
+    if [ -f "$MODDIR/modules.load" ]; then
+        sed -i '/^tcpc_mt6360$/d' "$MODDIR/modules.load"
+    fi
 
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
@@ -1080,10 +1086,7 @@ chain = ['mtk-lpm', 'mtk-lpm-plat-v1',
          'mt6360-adc', 'mt635x-auxadc', 'pmic_lbat_service', 'rtc-mt6397',
          'mt6359p_battery', 'mtk_charger_algorithm_class', 'mt6360_pmu_chg',
          'mtk_charger_framework', 'mtk_battery_manager',
-         'mtk_battery_oc_throttling',
-         # the type-c port controller binds late on purpose: it needs
-         # the tcpc core and the charger classes to exist first
-         'tcpc_mt6360']
+         'mtk_battery_oc_throttling']
 mods = [l.strip() for l in open(p) if l.strip()]
 present = [m for m in chain if m in mods]
 mods = [m for m in mods if m not in present] + present
