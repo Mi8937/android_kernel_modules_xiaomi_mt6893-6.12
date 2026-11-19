@@ -15,4 +15,12 @@ config DEVICE_MODULES_I2C_MT65XX
 	  If you want to use MediaTek(R) I2C interface, say Y or M here.
 	  If unsure, say N.
 
+config DEVICE_MODULES_I2C_MTK
+	tristate "MediaTek FIFO-only I2C adapter"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	help
+	  Driver for the MediaTek I2C controllers that only have the
+	  hardware FIFO and no DMA block.  Boards with such controllers
+	  describe them with "mediatek,i2c" and "mediatek,fifo_only".
+
 endmenu

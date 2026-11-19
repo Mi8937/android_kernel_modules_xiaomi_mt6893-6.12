@@ -7,3 +7,5 @@
 
 # xaga: platform module wiring
 obj-m += i2c-mt65xx.o
+
+obj-m += i2c-mtk.o
