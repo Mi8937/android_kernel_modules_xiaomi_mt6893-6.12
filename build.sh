@@ -981,12 +981,11 @@ body_stage() {
      #   runs, so modules.dep and the generated modules.load never mention it.
      #   It is still built in the out-of-tree step, just not staged here.
      rm -f "$MODDIR"/regulator-vibrator.ko
-    # 6c-quater. The type-c port controller probes badly when it is loaded
-    #   during boot, so it is not placed on modules.load.  The file stays in
-    #   the image and is loaded by a late boot script instead.
-    if [ -f "$MODDIR/modules.load" ]; then
-        sed -i '/^tcpc_mt6360$/d' "$MODDIR/modules.load"
-    fi
+    # 6c-quater. The type-c port controller now stays on modules.load: its
+    #   file is staged and its only module dependencies (charger_class at the
+    #   top, tcpc_class in the middle) are loaded long before it.  A listed
+    #   module that cannot be loaded is fatal for first-stage init, which is
+    #   why the file has to be present in the image.
 
     # 6d. depmod in a temp version dir, then flatten the metadata
     local VER="$KVER"
