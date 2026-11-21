@@ -222,8 +222,12 @@ static void mtk_wdt_init(struct watchdog_device *wdt_dev)
 	wdt_base = mtk_wdt->wdt_base;
 
 	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
-		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
-		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+		/*
+		 * ares diagnostic: the arm64 early_initcall armed a one-shot
+		 * watchdog.  Do not set WDOG_HW_RUNNING here, otherwise the
+		 * watchdog core starts its keepalive worker and the one-shot
+		 * never expires on a hung system.
+		 */
 	}
 }
 
