@@ -33,6 +33,8 @@
 #include "optee_private.h"
 #include "optee_smc.h"
 #include "mitee_memlog.h"
+
+MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
 #define SET_KEY_FILE "/data/vendor/mitee/key.log"
 static bool read_b_buf;
 

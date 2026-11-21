@@ -17,6 +17,8 @@
 #include <linux/highmem.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+
+MODULE_IMPORT_NS("DMA_BUF_HEAP");
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/swap.h>

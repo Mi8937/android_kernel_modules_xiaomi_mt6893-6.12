@@ -21,6 +21,8 @@
 
 #include <mali_kbase.h>
 
+MODULE_IMPORT_NS("ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+
 #include <linux/dma-buf.h>
 #include <asm/cacheflush.h>
 #if defined(CONFIG_SYNC) || defined(CONFIG_SYNC_FILE)
