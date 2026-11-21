@@ -592,9 +592,12 @@ config() {
         # pinctrl-mtk-common-v2 exports the same mtk_hw_set_value()/
         # mtk_pinconf_* symbols as the module tree's pinctrl-mtk-v2.ko, so
         # modpost rejects the double export, and the built-in driver would
-        # bind before our module anyway.  Disable every kernel MTK pinctrl
-        # symbol; the module tree is the only provider.
-        -e 's|^CONFIG_PINCTRL_MT\([0-9A-Z_]*\)=.*|# CONFIG_PINCTRL_MT\1 is not set|'
+        # bind before our module anyway.  They are disabled below with
+        # scripts/config, driven by the kernel Kconfig symbol list.  Do not
+        # rewrite every CONFIG_PINCTRL_MT* here: CONFIG_PINCTRL_MT6885 is
+        # the module tree's provider for this board (it selects
+        # DEVICE_MODULES_PINCTRL_MTK_PARIS/V2/EINT and is the pio irqchip
+        # that the PMIC and UFS depend on).
         -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
     )
