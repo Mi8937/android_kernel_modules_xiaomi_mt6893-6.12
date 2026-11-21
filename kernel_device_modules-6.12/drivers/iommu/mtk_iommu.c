@@ -2097,6 +2097,8 @@ static void mtk_iommu_release_device(struct device *dev)
 	unsigned int larbid;
 
 	data = dev_iommu_priv_get(dev);
+	if (!data)
+		return;
 
 	if(data->plat_data->iommu_type == MM_IOMMU &&
 	   MTK_IOMMU_HAS_FLAG(data->plat_data, SMI_DEV_LINK_SKIP))
@@ -2106,8 +2108,23 @@ static void mtk_iommu_release_device(struct device *dev)
 	   !MTK_IOMMU_HAS_FLAG(data->plat_data, LINK_WITH_APU))
 		return;
 
+	if (!fwspec || !fwspec->num_ids)
+		return;
+
 	larbid = MTK_M4U_TO_LARB(fwspec->ids[0]);
+	if (larbid >= ARRAY_SIZE(data->larb_imu))
+		return;
+
 	larbdev = data->larb_imu[larbid].dev;
+	/*
+	 * 6.18 probes the devices attached to a newly registered IOMMU, so
+	 * release_device() can run before the larb device is known (or after
+	 * device_group() failed because hw_list is not set up yet).  There is
+	 * no link to remove in that case.
+	 */
+	if (!larbdev)
+		return;
+
 	device_link_remove(dev, larbdev);
 }
 
