@@ -7,6 +7,31 @@
 #ifndef __DRV_CLK_MTK_H
 #define __DRV_CLK_MTK_H
 
+/*
+ * 6.18's built-in COMMON_CLK_MEDIATEK exports the same MTK clock
+ * helpers as this module tree's clk-common.ko, and modpost rejects
+ * duplicate exports.  Keep the module-local copies under distinct
+ * symbol names; every clk driver includes this header.
+ */
+#define mtk_alloc_clk_data                   mtk_alloc_clk_data_vendor
+#define mtk_free_clk_data                    mtk_free_clk_data_vendor
+#define mtk_clk_register_fixed_clks          mtk_clk_register_fixed_clks_vendor
+#define mtk_clk_register_factors             mtk_clk_register_factors_vendor
+#define mtk_clk_register_dividers            mtk_clk_register_dividers_vendor
+#define mtk_clk_register_composites          mtk_clk_register_composites_vendor
+#define mtk_clk_register_gates               mtk_clk_register_gates_vendor
+#define mtk_clk_register_plls                mtk_clk_register_plls_vendor
+#define mtk_clk_simple_probe                 mtk_clk_simple_probe_vendor
+#define mtk_clk_gate_ops_setclr              mtk_clk_gate_ops_setclr_vendor
+#define mtk_clk_gate_ops_setclr_inv          mtk_clk_gate_ops_setclr_inv_vendor
+#define mtk_clk_gate_ops_no_setclr           mtk_clk_gate_ops_no_setclr_vendor
+#define mtk_clk_gate_ops_no_setclr_inv       mtk_clk_gate_ops_no_setclr_inv_vendor
+#define mtk_mux_clr_set_upd_ops              mtk_mux_clr_set_upd_ops_vendor
+#define mtk_mux_gate_clr_set_upd_ops         mtk_mux_gate_clr_set_upd_ops_vendor
+#define mtk_mux_gate_fenc_clr_set_upd_ops    mtk_mux_gate_fenc_clr_set_upd_ops_vendor
+#define mtk_clk_register_muxes               mtk_clk_register_muxes_vendor
+
+
 #include <linux/regmap.h>
 #include <linux/bitops.h>
 #include <linux/clk-provider.h>
