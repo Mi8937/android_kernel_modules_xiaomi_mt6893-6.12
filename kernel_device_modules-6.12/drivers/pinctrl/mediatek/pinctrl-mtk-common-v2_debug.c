@@ -11,6 +11,7 @@
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
+#include <linux/gpio/driver.h>
 #include <../../gpio/gpiolib.h>
 #include <linux/delay.h>
 #include <linux/proc_fs.h>
@@ -498,12 +499,19 @@ static const struct proc_ops mtk_gpio_fops = {
 
 static struct proc_dir_entry *mtk_gpio_debug_root;
 
+static int mtk_gpio_chip_match(struct gpio_chip *gc, const void *data)
+{
+	const char *name = data;
+
+	return gc->label && !strncmp(name, gc->label, strlen(name));
+}
+
 static int mtk_gpio_init_procfs(void)
 {
 	struct proc_dir_entry *proc_entry = NULL;
 	struct mtk_pinctrl *hw = NULL;
-	struct gpio_desc *gdesc;
-	unsigned int pin = GPIO_DYNAMIC_BASE;
+	struct gpio_device *gdev;
+	struct gpio_chip *chip;
 	kuid_t uid;
 	kgid_t gid;
 
@@ -516,40 +524,43 @@ static int mtk_gpio_init_procfs(void)
 		return -1;
 	}
 
-	do {
-		gdesc = gpio_to_desc(pin);
+	/*
+	 * 6.18 moved dynamic GPIO numbering into gpiolib: gpio_to_desc() only
+	 * resolves numbers that are currently mapped.  The old "start at a
+	 * fixed base and add chip->ngpio" walk is not stable there (a chip
+	 * without lines leaves the number unchanged, and the dynamic base can
+	 * move), and a walk that never advances blocks init forever.
+	 * Look the pinctrl GPIO device up by label instead.
+	 */
+	gdev = gpio_device_find(pinctrl_paris_modname, mtk_gpio_chip_match);
+	if (!gdev)
+		return 0;
 
-		if (gdesc && !strncmp(pinctrl_paris_modname,
-				gdesc->gdev->chip->label,
-				strlen(pinctrl_paris_modname))) {
-			hw = gpiochip_get_data(gdesc->gdev->chip);
-			if (!hw || !hw->soc || !hw->dev) {
-				pr_notice("invalid gpio chip\n");
-				return -EINVAL;
-			}
+	chip = gpio_device_get_chip(gdev);
+	hw = chip ? gpiochip_get_data(chip) : NULL;
+	if (!hw || !hw->soc || !hw->dev) {
+		pr_notice("invalid gpio chip\n");
+		gpio_device_put(gdev);
+		return -EINVAL;
+	}
 
-			if (!strcmp(hw->dev->parent->kobj.name, "soc") ||
-			    !strcmp(hw->dev->parent->kobj.name, "platform")) {
-				if (hw->soc->bias_get_combo &&
-				    hw->soc->bias_set_combo) {
-					proc_entry = proc_create_data("soc.pinctrl",
-						S_IFREG | 0444, mtk_gpio_debug_root,
-						&mtk_gpio_fops, hw);
-				}
-			} else
-				proc_entry = proc_create_data(hw->dev->kobj.name,
-					S_IFREG | 0444, mtk_gpio_debug_root,
-					&mtk_gpio_fops, hw);
+	if (hw->dev->parent &&
+	    (!strcmp(hw->dev->parent->kobj.name, "soc") ||
+	     !strcmp(hw->dev->parent->kobj.name, "platform"))) {
+		if (hw->soc->bias_get_combo && hw->soc->bias_set_combo)
+			proc_entry = proc_create_data("soc.pinctrl",
+				S_IFREG | 0444, mtk_gpio_debug_root,
+				&mtk_gpio_fops, hw);
+	} else {
+		proc_entry = proc_create_data(hw->dev->kobj.name,
+			S_IFREG | 0444, mtk_gpio_debug_root,
+			&mtk_gpio_fops, hw);
+	}
 
-			if (proc_entry)
-				proc_set_user(proc_entry, uid, gid);
-		}
+	if (proc_entry)
+		proc_set_user(proc_entry, uid, gid);
 
-		if (gdesc)
-			pin += gdesc->gdev->chip->ngpio;
-
-	} while (gdesc);
-
+	gpio_device_put(gdev);
 	return 0;
 }
 
