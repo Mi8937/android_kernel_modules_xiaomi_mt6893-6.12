@@ -779,6 +779,7 @@ body_wifimods() {
             KCONFIG_EXT_PREFIX="$M/" M="$dir" DEVICE_MODULES_PATH="$M" TOP="$M" \
             DEVCIE_MODULES_INCLUDE="$INC" KBUILD_MODPOST_WARN=1 \
             KBUILD_MODPOST_FAIL_ON_WARNINGS= \
+            KCFLAGS="-Wno-missing-prototypes -Wno-missing-declarations" \
             KBUILD_EXTRA_SYMBOLS="$syms" -j"$JOBS" "$@" modules || return 1
         [ "$chain" = 1 ] && [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
         return 0
