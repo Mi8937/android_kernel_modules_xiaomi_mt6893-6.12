@@ -781,12 +781,17 @@ body_wifimods() {
             KBUILD_MODPOST_FAIL_ON_WARNINGS= \
             KCFLAGS="-Wno-missing-prototypes -Wno-missing-declarations" \
             KBUILD_EXTRA_SYMBOLS="$syms" -j"$JOBS" "$@" modules || return 1
-        [ "$chain" = 1 ] && [ -f "$dir/Module.symvers" ] && syms="$syms $dir/Module.symvers"
+        if [ "$chain" = 1 ] && [ -f "$dir/Module.symvers" ]; then
+            case " $syms " in
+                *" $dir/Module.symvers "*) : ;;   # already in KBUILD_EXTRA_SYMBOLS
+                *) syms="$syms $dir/Module.symvers" ;;
+            esac
+        fi
         return 0
     }
     # symbol providers for conninfra/gen4m (all =m in ares.config, but the
     # tree's own OOT step does not descend into them)
-    wifimod --no-chain "$M/drivers/misc/mediatek/connectivity" || return 1   # connadp
+    wifimod "$M/drivers/misc/mediatek/connectivity" || return 1   # connadp
     wifimod "$M/drivers/misc/mediatek/ccci_util"            || return 1   # ccci_util_lib
     wifimod "$C/connsys_glue"                               || return 1
     wifimod "$C/conninfra"                                  || return 1
