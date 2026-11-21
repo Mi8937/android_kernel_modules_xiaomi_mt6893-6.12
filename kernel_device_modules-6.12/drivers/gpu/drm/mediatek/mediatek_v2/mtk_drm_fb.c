@@ -179,7 +179,8 @@ mtk_drm_framebuffer_init(struct drm_device *dev,
 		dev_info_once(dev->dev, "vendor: legacy RGB blend hint kept in OVL; KMS layout linear\n");
 	}
 #endif
-	drm_helper_mode_fill_fb_struct(dev, &mtk_fb->base, mode);
+	drm_helper_mode_fill_fb_struct(dev, &mtk_fb->base,
+				       drm_format_info(mode->pixel_format), mode);
 
 	mtk_fb->gem_obj = obj;
 
