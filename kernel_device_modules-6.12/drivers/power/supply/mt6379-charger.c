@@ -1535,7 +1535,7 @@ static int mt6379_get_gauge_ibat_ua(struct mt6379_charger_data *cdata, int *ibat
 	int ret;
 
 	if (IS_ERR_OR_NULL(bat))
-		bat = devm_power_supply_get_by_phandle(dev, "gauge");
+		bat = devm_power_supply_get_by_reference(dev, "gauge");
 
 	if (IS_ERR_OR_NULL(bat)) {
 		dev_info(dev, "%s, Failed to get gauge psy\n", __func__);
@@ -2233,7 +2233,7 @@ static int mt6379_charger_init_psy(struct mt6379_charger_data *cdata)
 	struct mt6379_charger_platform_data *pdata = dev_get_platdata(cdata->dev);
 	struct power_supply_config config = {
 		.drv_data = cdata,
-		.of_node = dev_of_node(cdata->dev),
+		.fwnode = dev_fwnode(cdata->dev),
 		.supplied_to = mt6379_psy_supplied_to,
 		.num_supplicants = ARRAY_SIZE(mt6379_psy_supplied_to),
 		.attr_grp = mt6379_charger_psy_sysfs_groups,

@@ -566,7 +566,7 @@ static int mt6720_register_psy(struct mt6720_data *data)
 	struct power_supply_config cfg = {};
 
 	cfg.drv_data = data;
-	cfg.of_node = dev->of_node;
+	cfg.fwnode = dev_fwnode(dev);
 	cfg.attr_grp = mt6720_sysfs_groups;
 
 	desc->name = pdata->chg_name;

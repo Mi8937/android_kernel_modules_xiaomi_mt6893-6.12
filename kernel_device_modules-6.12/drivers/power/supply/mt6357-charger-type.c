@@ -904,7 +904,7 @@ static int mt6357_charger_type_probe(struct platform_device *pdev)
 	info->psy_desc.num_usb_types = ARRAY_SIZE(mt6357_charger_usb_types),
 	info->psy_cfg.drv_data = info;
 
-	info->psy_cfg.of_node = np;
+	info->psy_cfg.fwnode = of_fwnode_handle(np);
 	info->psy_cfg.supplied_to = mt6357_charger_supplied_to;
 	info->psy_cfg.num_supplicants = ARRAY_SIZE(mt6357_charger_supplied_to);
 

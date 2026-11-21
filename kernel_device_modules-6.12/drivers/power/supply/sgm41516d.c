@@ -2994,7 +2994,7 @@ static int sgm41516d_init_psy(struct sgm41516d_info *info)
 	info->psy_desc.name = "charger"; //dev_name(info->dev);
 
 	charger_cfg.drv_data = info;
-	charger_cfg.of_node = info->dev->of_node;
+	charger_cfg.fwnode = dev_fwnode(info->dev);
 	charger_cfg.supplied_to = sgm41516d_charger_supplied_to;
 	charger_cfg.num_supplicants = ARRAY_SIZE(sgm41516d_charger_supplied_to);
 	info->psy = devm_power_supply_register(info->dev,

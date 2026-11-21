@@ -704,7 +704,7 @@ static int sc8551_get_property(struct power_supply *psy, enum power_supply_prope
 static int sc8551_power_supply_init(struct sc8551 *chip, struct device *dev, int work_mode)
 {
 	struct power_supply_config psy_cfg = { .drv_data = chip,
-						.of_node = dev->of_node, };
+						.fwnode = dev_fwnode(dev), };
 
 	switch (work_mode) {
 	case SC8551_MASTER:

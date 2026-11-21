@@ -2996,7 +2996,7 @@ static int mt6362_chg_probe(struct platform_device *pdev)
 	data->psy_desc.name = dev_name(&pdev->dev);
 
 	charger_cfg.drv_data = data;
-	charger_cfg.of_node = pdev->dev.of_node;
+	charger_cfg.fwnode = dev_fwnode(&pdev->dev);
 	charger_cfg.supplied_to = mt6362_charger_supplied_to;
 	charger_cfg.num_supplicants = ARRAY_SIZE(mt6362_charger_supplied_to);
 	data->psy = devm_power_supply_register(&pdev->dev,
