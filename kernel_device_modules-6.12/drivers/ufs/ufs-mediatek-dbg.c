@@ -30,6 +30,7 @@
 #include <sched/sched.h>
 #include "governor.h"
 #include "ufshcd-priv.h"
+#include "ufs_trace_types.h"
 #include <ufs/ufshcd.h>
 #if IS_ENABLED(CONFIG_MTK_AEE_IPANIC)
 #include <mt-plat/mrdump.h>
