@@ -814,9 +814,9 @@ static int cruiserl4_i2c_probe(struct i2c_client *client)
 	INIT_WORK(&cruiserl4_work_ch2, cruiserl4_work_disable_ch2);
 
 	/* init timer */
-	hrtimer_init(&cruiserl4_timer_ch1, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&cruiserl4_timer_ch1, NULL, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	cruiserl4_timer_ch1.function = cruiserl4_timer_func_ch1;
-	hrtimer_init(&cruiserl4_timer_ch2, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(&cruiserl4_timer_ch2, NULL, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	cruiserl4_timer_ch2.function = cruiserl4_timer_func_ch2;
 	cruiserl4_timeout_ms[CRUISERL4_CHANNEL_CH1] = 100;
 	cruiserl4_timeout_ms[CRUISERL4_CHANNEL_CH2] = 100;
