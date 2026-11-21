@@ -42,7 +42,7 @@ enum gpio_list {
 };
 
 struct hw_info {
-	struct gpio gpio_info[GPIO_MAX]; /*hall left, right; key left, right*/
+	int gpio_info[GPIO_MAX]; /*hall left, right; key left, right*/
 	int hall_l_irq;
 	int hall_r_irq;
 	int key_l_irq;
@@ -135,21 +135,13 @@ static int parse_dt(struct gamekey_core *core)
 	int ret = 0;
 	struct device_node *np = core->dev->of_node;
 
-	core->hw.gpio_info[HALL_LEFT].gpio = of_get_named_gpio(np, "hall_left", 0);
-	core->hw.gpio_info[HALL_LEFT].flags = GPIOF_IN;
-	core->hw.gpio_info[HALL_LEFT].label = "hall_left";
+	core->hw.gpio_info[HALL_LEFT] = of_get_named_gpio(np, "hall_left", 0);
 
-	core->hw.gpio_info[HALL_RIGHT].gpio = of_get_named_gpio(np, "hall_right", 0);
-	core->hw.gpio_info[HALL_RIGHT].flags = GPIOF_IN;
-	core->hw.gpio_info[HALL_RIGHT].label = "hall_right";
+	core->hw.gpio_info[HALL_RIGHT] = of_get_named_gpio(np, "hall_right", 0);
 
-	core->hw.gpio_info[GAMEKEY_LEFT].gpio = of_get_named_gpio(np, "key_left", 0);
-	core->hw.gpio_info[GAMEKEY_LEFT].flags = GPIOF_IN;
-	core->hw.gpio_info[GAMEKEY_LEFT].label = "key_left";
+	core->hw.gpio_info[GAMEKEY_LEFT] = of_get_named_gpio(np, "key_left", 0);
 
-	core->hw.gpio_info[GAMEKEY_RIGHT].gpio = of_get_named_gpio(np, "key_right", 0);
-	core->hw.gpio_info[GAMEKEY_RIGHT].flags = GPIOF_IN;
-	core->hw.gpio_info[GAMEKEY_RIGHT].label = "key_right";
+	core->hw.gpio_info[GAMEKEY_RIGHT] = of_get_named_gpio(np, "key_right", 0);
 
 	ret = of_property_read_u32(np, "debounce_time", &core->hw.debounce_time);
 	if (ret) {
@@ -158,10 +150,10 @@ static int parse_dt(struct gamekey_core *core)
 	}
 
 
-	pr_info("hall left gpio = %d",  core->hw.gpio_info[HALL_LEFT].gpio);
-	pr_info("hall right gpio = %d", core->hw.gpio_info[HALL_RIGHT].gpio);
-	pr_info("key left gpio = %d",  core->hw.gpio_info[GAMEKEY_LEFT].gpio);
-	pr_info("key right gpio = %d",   core->hw.gpio_info[GAMEKEY_RIGHT].gpio);
+	pr_info("hall left gpio = %d",  core->hw.gpio_info[HALL_LEFT]);
+	pr_info("hall right gpio = %d", core->hw.gpio_info[HALL_RIGHT]);
+	pr_info("key left gpio = %d",  core->hw.gpio_info[GAMEKEY_LEFT]);
+	pr_info("key right gpio = %d",   core->hw.gpio_info[GAMEKEY_RIGHT]);
 	pr_info("debounce time = %d", core->hw.debounce_time);
 
 	return 0;
@@ -212,10 +204,10 @@ static int detect_gpio_status(struct gamekey_core *core, int gpio_nr)
 	int sts, ret = -1;
 	bool stable = false;
 
-	sts = gpio_get_value(core->hw.gpio_info[gpio_nr].gpio);
+	sts = gpio_get_value(core->hw.gpio_info[gpio_nr]);
 	if (!core->hw.hw_debounce) {
 		msleep(core->hw.debounce_time);
-		if (sts == gpio_get_value(core->hw.gpio_info[gpio_nr].gpio))
+		if (sts == gpio_get_value(core->hw.gpio_info[gpio_nr]))
 			stable = true;
 	} else {
 		stable = true;
@@ -402,14 +394,15 @@ static int gpio_init(struct gamekey_core *core)
 	struct hw_info *hw = &core->hw;
 
 	for (i = 0; i < GPIO_MAX; i++) {
-		ret = gpio_request_one(hw->gpio_info[i].gpio,
-				       hw->gpio_info[i].flags,
-				       hw->gpio_info[i].label);
+		ret = gpio_request(hw->gpio_info[i], "gamekey");
+		if (!ret)
+			ret = gpio_direction_input(hw->gpio_info[i]);
 		if (ret) {
 			pr_err("request gpio %d failed, ret = %d",
-			       hw->gpio_info[i].gpio, ret);
+			       hw->gpio_info[i], ret);
+			gpio_free(hw->gpio_info[i]);
 			for (j = 0; j < i; j++)
-				gpio_free(hw->gpio_info[j].gpio);
+				gpio_free(hw->gpio_info[j]);
 			goto gpio_err;
 		}
 	}
@@ -436,7 +429,7 @@ static int gpio_init(struct gamekey_core *core)
 
 pinctrl_init_err:
 	for (i = 0; i < GPIO_MAX; i++)
-		gpio_free(hw->gpio_info[i].gpio);
+		gpio_free(hw->gpio_info[i]);
 gpio_err:
 	return ret;
 }
@@ -446,10 +439,10 @@ static int irq_init(struct gamekey_core *core)
 	int ret = -1;
 	struct hw_info *hw = &core->hw;
 
-	hw->hall_l_irq = gpio_to_irq(hw->gpio_info[0].gpio);
-	hw->hall_r_irq = gpio_to_irq(hw->gpio_info[1].gpio);
-	hw->key_l_irq =  gpio_to_irq(hw->gpio_info[2].gpio);
-	hw->key_r_irq =  gpio_to_irq(hw->gpio_info[3].gpio);
+	hw->hall_l_irq = gpio_to_irq(hw->gpio_info[0]);
+	hw->hall_r_irq = gpio_to_irq(hw->gpio_info[1]);
+	hw->key_l_irq =  gpio_to_irq(hw->gpio_info[2]);
+	hw->key_r_irq =  gpio_to_irq(hw->gpio_info[3]);
 
 	if ((hw->hall_l_irq > 0) && (hw->hall_r_irq > 0) && \
 			(hw->key_l_irq > 0)  && (hw->key_r_irq > 0)) {
@@ -619,7 +612,7 @@ misc_err:
 	free_irq(core->hw.hall_l_irq, core);
 irq_err:
 	for (i = 0; i < GPIO_MAX; i++)
-		gpio_free(core->hw.gpio_info[i].gpio);
+		gpio_free(core->hw.gpio_info[i]);
 gpio_err:
 	/* input_unregister_device() also drops the last reference */
 	input_unregister_device(core->input_dev);
@@ -639,7 +632,7 @@ static void gamekey_remove(struct platform_device *pdev)
 	free_irq(core->hw.hall_r_irq, core);
 	free_irq(core->hw.hall_l_irq, core);
 	for (i = 0; i < GPIO_MAX; i++)
-		gpio_free(core->hw.gpio_info[i].gpio);
+		gpio_free(core->hw.gpio_info[i]);
 	/* input_unregister_device() also drops the last reference */
 	input_unregister_device(core->input_dev);
 
