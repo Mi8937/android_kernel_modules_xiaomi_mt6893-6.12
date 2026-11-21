@@ -36,6 +36,7 @@
 /* for rps */
 #if KERNEL_VERSION(6, 9, 0) <= LINUX_VERSION_CODE
 #include <net/rps.h>
+#include <net/gro.h>
 #endif
 #include <linux/netdevice.h>
 #if KERNEL_VERSION(6, 6, 0) <= LINUX_VERSION_CODE
@@ -2047,13 +2048,6 @@ uint32_t kal_is_skb_gro(struct ADAPTER *prAdapter, uint8_t ucBssIdx)
 static inline void napi_gro_flush_list(struct napi_struct *napi)
 {
 	napi_gro_flush(napi, false);
-#if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-	if (napi->rx_count) {
-		netif_receive_skb_list(&napi->rx_list);
-		INIT_LIST_HEAD(&napi->rx_list);
-		napi->rx_count = 0;
-	}
-#endif
 }
 
 void kal_gro_flush_queue(struct GLUE_INFO *prGlueInfo)
@@ -2091,8 +2085,7 @@ void kal_gro_flush(struct ADAPTER *prAdapter)
 		napi_gro_flush(&prGlueInfo->napi, false);
 		DBGLOG_LIMITED(INIT, TRACE, "napi_gro_flush.\n");
 #if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-		prGlueInfo->u4PendingFlushNum =
-			prGlueInfo->napi.rx_count;
+		prGlueInfo->u4PendingFlushNum = 0;
 #else
 		prGlueInfo->u4PendingFlushNum = 0;
 #endif
