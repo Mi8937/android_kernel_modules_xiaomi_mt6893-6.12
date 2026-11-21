@@ -577,6 +577,14 @@ config() {
         # after appending the fragment that is not reliable, so force it.
         ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
               KCONFIG_EXT_PREFIX="$M/" syncconfig ) || exit 1
+        # Kconfig's default for MODULE_SIG_KEY is
+        # "$(DEVICE_MODULES_REL_DIR)/certs/mtk_signing_key.pem"; without the
+        # vendor Kconfig prefix that expands to "/certs/..." and the certs
+        # target fails.  Pin it to the kernel's own generated key.
+        "$K/scripts/config" --file "$MOD_OUT/.config" \
+            --set-str MODULE_SIG_KEY "certs/signing_key.pem"
+        ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
+              KCONFIG_EXT_PREFIX="$M/" syncconfig ) || exit 1
         # GKI uses GENDWARFKSYMS, so the genksyms host tool is not built by
         # "make Image modules"; the vendor modules still need it.
         ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
@@ -976,6 +984,7 @@ body_stage() {
     for extra in \
         "$MOD_OUT/drivers/gpu/drm/display/drm_display_helper.ko" \
         "$MOD_OUT/drivers/gpu/drm/drm_dma_helper.ko" \
+        "$MOD_OUT/drivers/iio/industrialio.ko" \
         "$MOD_OUT/drivers/iio/buffer/industrialio-triggered-buffer.ko" \
         "$MOD_OUT/drivers/iio/buffer/kfifo_buf.ko" \
         "$MOD_OUT/net/rfkill/rfkill.ko" \
@@ -1142,7 +1151,7 @@ PYEOF
     #   脚本同时删掉依赖它们的模块（依赖坏了同样加载不了）。
     if [ -f "$M/scripts/prune_unloadable.py" ]; then
         run_step prune_modules python3 "$M/scripts/prune_unloadable.py" \
-            "$MODDIR" "$OUT/Module.symvers" --apply
+            "$MODDIR" "$MOD_OUT/Module.symvers" --apply
     fi
 
     # ares: usb_dp_selector.ko cannot load (mtk_dp symbols are missing), so keep
