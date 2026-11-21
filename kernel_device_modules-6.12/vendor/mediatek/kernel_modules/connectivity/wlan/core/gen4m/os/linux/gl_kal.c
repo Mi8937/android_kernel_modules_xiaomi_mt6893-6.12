@@ -7093,7 +7093,7 @@ u_int8_t kalSetTimer(struct GLUE_INFO *prGlueInfo,
 		mod_timer(&prGlueInfo->tickfn,
 			  jiffies + u4Interval * HZ / MSEC_PER_SEC);
 	} else {
-		del_timer_sync(&(prGlueInfo->tickfn));
+		timer_delete_sync(&(prGlueInfo->tickfn));
 
 		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ /
 					     MSEC_PER_SEC;
@@ -7119,7 +7119,7 @@ u_int8_t kalCancelTimer(struct GLUE_INFO *prGlueInfo)
 
 	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
 
-	if (del_timer_sync(&(prGlueInfo->tickfn)) >= 0)
+	if (timer_delete_sync(&(prGlueInfo->tickfn)) >= 0)
 		return TRUE;
 	else
 		return FALSE;
@@ -7199,7 +7199,7 @@ enum hrtimer_restart kalHrtimerTimeout(struct hrtimer *prHrtimer)
 /*----------------------------------------------------------------------------*/
 void kalHrtimerInit(struct hrtimer *prTimer)
 {
-	hrtimer_init(prTimer, CLOCK_BOOTTIME, HRTIMER_MODE_ABS);
+	hrtimer_setup(prTimer, NULL, CLOCK_BOOTTIME, HRTIMER_MODE_ABS);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -7504,7 +7504,7 @@ void kalTimeoutHandler(unsigned long arg)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct GLUE_INFO *prGlueInfo =
-		from_timer(prGlueInfo, timer, tickfn);
+		timer_container_of(prGlueInfo, timer, tickfn);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)arg;
 #endif
@@ -16824,7 +16824,7 @@ static inline void kalNapiDelayTimerStart(struct GLUE_INFO *pr,
 
 static void kalNapiDelayTimerInit(struct GLUE_INFO *pr)
 {
-	hrtimer_init(&pr->rNapiDelayTimer, CLOCK_MONOTONIC,
+	hrtimer_setup(&pr->rNapiDelayTimer, NULL, CLOCK_MONOTONIC,
 			HRTIMER_MODE_REL);
 	pr->rNapiDelayTimer.function = kalNapiDelayTimeout;
 	pr->ulNapiDelayFlag = 0;
@@ -17490,7 +17490,7 @@ void kalTpeTimeoutHandler(unsigned long ulData)
 #endif
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
-	struct GLUE_INFO *prGlueInfo = from_timer(prGlueInfo, timer, rTpeTimer);
+	struct GLUE_INFO *prGlueInfo = timer_container_of(prGlueInfo, timer, rTpeTimer);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)ulData;
 #endif
@@ -17560,7 +17560,7 @@ void kalTpeUninit(struct GLUE_INFO *prGlueInfo)
 	if (!prAdapter->rWifiVar.ucTpEnhanceEnable)
 		return;
 
-	del_timer_sync(&(prGlueInfo->rTpeTimer));
+	timer_delete_sync(&(prGlueInfo->rTpeTimer));
 }
 
 int kalTpeProcess(struct GLUE_INFO *prGlueInfo,
@@ -17653,7 +17653,7 @@ int kalTpeProcess(struct GLUE_INFO *prGlueInfo,
 			prGlueInfo->u4TpeTimeout) {
 			/* Timeout already, flush out directly. */
 			if (timer_pending(&prGlueInfo->rTpeTimer))
-				del_timer(&prGlueInfo->rTpeTimer);
+				timer_delete(&prGlueInfo->rTpeTimer);
 			kalTpeFlush(prGlueInfo);
 			kalSetEvent(prGlueInfo);
 		} else {
@@ -17750,7 +17750,7 @@ void kalTxDirectTimerCheckSkbQ(unsigned long data)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct GLUE_INFO *prGlueInfo =
-		from_timer(prGlueInfo, timer, rTxDirectSkbTimer);
+		timer_container_of(prGlueInfo, timer, rTxDirectSkbTimer);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
 #endif
@@ -17769,7 +17769,7 @@ void kalTxDirectTimerCheckHifQ(unsigned long data)
 
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct GLUE_INFO *prGlueInfo =
-		from_timer(prGlueInfo, timer, rTxDirectHifTimer);
+		timer_container_of(prGlueInfo, timer, rTxDirectHifTimer);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
 #endif
@@ -19456,8 +19456,8 @@ void kalTxDirectUninit(struct GLUE_INFO *prGlueInfo)
 
 	if (HAL_IS_TX_DIRECT(prAdapter)) {
 		if (prAdapter->fgTxDirectInited) {
-			del_timer_sync(&prGlueInfo->rTxDirectSkbTimer);
-			del_timer_sync(&prGlueInfo->rTxDirectHifTimer);
+			timer_delete_sync(&prGlueInfo->rTxDirectSkbTimer);
+			timer_delete_sync(&prGlueInfo->rTxDirectHifTimer);
 			kalTxDirectClearSkbQ(prGlueInfo);
 		}
 	}
