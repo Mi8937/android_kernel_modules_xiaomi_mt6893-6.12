@@ -8,6 +8,14 @@ subdir-ccflags-y += -Wall -Werror \
 		-I$(srctree)/$(src)/include \
 		-I$(srctree)/$(src)/include/uapi \
 
+# 6.18 enables -Wmissing-prototypes and -Wmissing-declarations for every
+# translation unit (scripts/Makefile.extrawarn).  This vendor tree predates
+# both checks: many of its globals are declared in private headers or next to
+# their callers, so promoting them to errors turns the port into a prototype
+# audit of thousands of symbols.  Keep them reported by a plain build, but do
+# not let -Werror below promote them.
+subdir-ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations
+
 obj-y += drivers/memory/
 obj-y += drivers/pinctrl/mediatek/
 obj-y += drivers/iommu/
