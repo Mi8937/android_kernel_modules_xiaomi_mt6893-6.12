@@ -1137,8 +1137,6 @@ static int mtk_mm_heap_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 }
 
 static const struct dma_buf_ops mtk_mm_heap_buf_ops = {
-	/* 1 attachment can only map 1 iova */
-	.cache_sgt_mapping = 1,
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
 	.map_dma_buf = mtk_mm_heap_map_dma_buf,
@@ -1156,8 +1154,6 @@ static const struct dma_buf_ops mtk_mm_heap_buf_ops = {
 };
 
 static const struct dma_buf_ops system_heap_buf_ops = {
-	/* 1 attachment can only map 1 iova */
-	.cache_sgt_mapping = 1,
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
 	.map_dma_buf = system_heap_map_dma_buf,
@@ -1172,8 +1168,6 @@ static const struct dma_buf_ops system_heap_buf_ops = {
 };
 
 static const struct dma_buf_ops mtk_slc_heap_buf_ops = {
-	/* 1 attachment can only map 1 iova */
-	.cache_sgt_mapping = 1,
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
 	.map_dma_buf = system_heap_map_dma_buf,
@@ -1428,25 +1422,12 @@ static struct dma_buf *mtk_slc_heap_allocate(struct dma_heap *heap,
 				       &mtk_slc_heap_buf_ops);
 }
 
-static long mtk_get_pool_size(struct dma_heap *heap)
-{
-	struct mtk_heap_priv_info *heap_priv;
-
-	heap_priv = heap ? dma_heap_get_drvdata(heap) : NULL;
-	if (heap_priv && !heap_priv->uncached)
-		return mtk_dmabuf_page_pool_size(heap);
-
-	return 0;
-}
-
 static const struct dma_heap_ops system_heap_ops = {
 	.allocate = system_heap_allocate,
-	.get_pool_size = mtk_get_pool_size,
 };
 
 static const struct dma_heap_ops mtk_mm_heap_ops = {
 	.allocate = mtk_mm_heap_allocate,
-	.get_pool_size = mtk_get_pool_size,
 };
 
 static const struct dma_heap_ops mtk_slc_heap_ops = {
