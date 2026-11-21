@@ -423,7 +423,7 @@ locate_kernel() {
     local candidates=()
     [ -n "${K:-}" ] && candidates+=("$K")
     candidates+=(
-        "/root/mt6893_mainline/android_kernel_xiaomi_mt6893"   # ares K tree
+        "/root/mt6893_mainline/kernel_common-6.18"   # ares K tree
         "$SCRIPT_DIR/android_kernel_xiaomi_mt6893"
         "$SCRIPT_DIR/../android_kernel_xiaomi_mt6893"
         "$SCRIPT_DIR/../../android_kernel_xiaomi_mt6893"
