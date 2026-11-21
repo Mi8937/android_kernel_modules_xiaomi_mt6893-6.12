@@ -18,7 +18,7 @@
 #
 #
 
-KO_CODE_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
+KO_CODE_PATH := $(if $(filter /%,$(src)),$(src),$(if $(KBUILD_EXTMOD),$(KBUILD_EXTMOD),$(srctree))/$(src))
 
 ccflags-y = -I$(KO_CODE_PATH)/../../../gpu/arm/midgard/include
 subdir-ccflags-y += $(ccflags-y)

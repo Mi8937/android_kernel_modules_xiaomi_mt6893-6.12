@@ -1,4 +1,4 @@
-KO_CODE_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
+KO_CODE_PATH := $(if $(filter /%,$(src)),$(src),$(if $(KBUILD_EXTMOD),$(KBUILD_EXTMOD),$(srctree))/$(src))
 
 _CONNAC_VER := 2_0
 _CONNAC_DENPENDENCY_SYMBOLS := wlan/adaptor/build/connac2x/Module.symvers
