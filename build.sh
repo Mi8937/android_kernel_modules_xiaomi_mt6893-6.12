@@ -587,6 +587,14 @@ config() {
         -e 's|^CONFIG_MTK_ECCI_DRIVER=m|# CONFIG_MTK_ECCI_DRIVER is not set|'
         -e 's|^CONFIG_PINCTRL_MT6895=m|# CONFIG_PINCTRL_MT6895 is not set|'
         -e 's|^CONFIG_PINCTRL_MT6991=m|# CONFIG_PINCTRL_MT6991 is not set|'
+        # 6.18: the kernel tree ships its own MTK pinctrl core and SoC
+        # drivers (they default to y on ARCH_MEDIATEK).  Its built-in
+        # pinctrl-mtk-common-v2 exports the same mtk_hw_set_value()/
+        # mtk_pinconf_* symbols as the module tree's pinctrl-mtk-v2.ko, so
+        # modpost rejects the double export, and the built-in driver would
+        # bind before our module anyway.  Disable every kernel MTK pinctrl
+        # symbol; the module tree is the only provider.
+        -e 's|^CONFIG_PINCTRL_MT\([0-9A-Z_]*\)=.*|# CONFIG_PINCTRL_MT\1 is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6895_SUPPORT=m|# CONFIG_MTK_GPU_MT6895_SUPPORT is not set|'
         -e 's|^CONFIG_MTK_GPU_MT6991_SUPPORT=m|# CONFIG_MTK_GPU_MT6991_SUPPORT is not set|'
     )
@@ -628,6 +636,16 @@ config() {
         )
     fi
     sed -i "${sedargs[@]}" "$OUT/.config" 2>>"$CUR_LOG"
+
+    # The kernel's MTK pinctrl drivers are promptless selectors or carry
+    # "default ARM64 && ARCH_MEDIATEK", so they are absent from the merged
+    # .config and olddefconfig would turn them back on.  Pin them off
+    # explicitly: the module tree must be the only provider of the MTK
+    # pinctrl symbols (see the PINCTRL note in the sedargs above).
+    while read -r _sym; do
+        "$K/scripts/config" --file "$OUT/.config" --disable "$_sym"
+    done < <(sed -n 's/^config \(PINCTRL_MT[A-Z0-9_]*\)$/\1/p' \
+                 "$K/drivers/pinctrl/mediatek/Kconfig")
     run_step cfg2 body_cfg2
     sed -i "s|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY=\"$M/certs/mtk_signing_key.pem\"|" "$OUT/.config"
 
@@ -665,7 +683,7 @@ config() {
             dump_log "$CUR_LOG" cfg_assert 1; exit 1
         fi
     done
-    for sym in PINCTRL_MT6895 PINCTRL_MT6991 MTK_GPU_MT6895_SUPPORT MTK_GPU_MT6991_SUPPORT; do
+    for sym in PINCTRL_MT6895 PINCTRL_MT6991 PINCTRL_MTK_V2 PINCTRL_MT6893 MTK_GPU_MT6895_SUPPORT MTK_GPU_MT6991_SUPPORT; do
         if grep -q "^CONFIG_${sym}=" "$OUT/.config"; then
             echo "CONFIG_${sym} still enabled after disable" >>"$CUR_LOG"
             grep -n "^CONFIG_${sym}=" "$OUT/.config" >>"$CUR_LOG" 2>&1 || true
