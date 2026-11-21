@@ -200,6 +200,12 @@ SCRIPT_ARGS=("$@")          # kept for the failure hint in on_exit()
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 M="${M:-$SCRIPT_DIR/kernel_device_modules-6.12}"
 OUT="${OUT:-$SCRIPT_DIR/out}"
+# GKI mode: build the vendor modules against a foreign kernel build
+# (e.g. a pure gki_defconfig tree) instead of $OUT.  The Image in that
+# tree is never rebuilt; only its .config gets the vendor =m fragment.
+GKI_OUT="${GKI_OUT:-}"
+MOD_OUT="${GKI_OUT:-$OUT}"
+GKI_MODULES_FRAGMENT="${GKI_MODULES_FRAGMENT:-/root/kmi/ares-modules.config}"
 
 # non-GKI device tree: TIK5's unpacked boot/ and vendor/ working dirs
 DEVICE="${DEVICE:-/mnt/f/rom/TIK5/k40g}"
@@ -423,10 +429,11 @@ locate_kernel() {
     local candidates=()
     [ -n "${K:-}" ] && candidates+=("$K")
     candidates+=(
-        "/root/mt6893_mainline/android_kernel_xiaomi_mt6893"   # ares K tree
-        "$SCRIPT_DIR/android_kernel_xiaomi_mt6893"
-        "$SCRIPT_DIR/../android_kernel_xiaomi_mt6893"
-        "$SCRIPT_DIR/../../android_kernel_xiaomi_mt6893"
+        #"/root/mt6893_mainline/kernel_common-6.12"                    # known-good ares K tree (6.12.23)
+        "/root/mt6893_mainline/android_kernel_xiaomi_mt6893/common"   # ares K tree (6.12.96)
+        "$SCRIPT_DIR/android_kernel_xiaomi_mt6893/common"
+        "$SCRIPT_DIR/../android_kernel_xiaomi_mt6893/common"
+        "$SCRIPT_DIR/../../android_kernel_xiaomi_mt6893/common"
         "$SCRIPT_DIR/android_kernel_oddo_mt6895"
         "$SCRIPT_DIR/../android_kernel_oddo_mt6895"
     )
@@ -560,6 +567,23 @@ body_cfg2() {
 }
 
 config() {
+    if [ -n "${GKI_OUT:-}" ]; then
+        log "2/7 GKI mode: applying vendor =m fragment to $MOD_OUT/.config"
+        [ -f "$GKI_MODULES_FRAGMENT" ] || { echo "missing $GKI_MODULES_FRAGMENT" >&2; exit 1; }
+        cat "$GKI_MODULES_FRAGMENT" >> "$MOD_OUT/.config"
+        ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
+              KCONFIG_EXT_PREFIX="$M/" olddefconfig ) || exit 1
+        # autoconf.h is only regenerated when kconfig thinks .config changed;
+        # after appending the fragment that is not reliable, so force it.
+        ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
+              KCONFIG_EXT_PREFIX="$M/" syncconfig ) || exit 1
+        # GKI uses GENDWARFKSYMS, so the genksyms host tool is not built by
+        # "make Image modules"; the vendor modules still need it.
+        ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
+              scripts ) || exit 1
+        log_raw "GKI mode: Image is reused as-is from $MOD_OUT (not rebuilt)"
+        return 0
+    fi
     log "2/7 kernel config (gki_defconfig + mgk_64_k612 + vendor/ares.config)"
     run_step cfg1 body_cfg1
     run_step cfg_merge body_cfg_merge
@@ -700,18 +724,22 @@ kernel() {
 
 # --- modules ----------------------------------------------------------------
 body_inmod() {
-    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 -j"$JOBS" modules )
+    ( cd "$K" && make "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 -j"$JOBS" modules )
 }
 body_ootmod() {
-    make -C "$K" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 KCONFIG_EXT_PREFIX="$M/" M="$M" \
+    make -C "$K" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 KCONFIG_EXT_PREFIX="$M/" M="$M" \
         DEVICE_MODULES_PATH="$M" DEVCIE_MODULES_INCLUDE="$INC" \
         KBUILD_MODPOST_WARN=1 -j"$JOBS" modules
 }
 ko_counter() { printf '%s .ko built' "$(find "$M" -name '*.ko' 2>/dev/null | wc -l)"; }
 
 modules() {
-    log "4/7 in-tree modules (refreshes Module.symvers)"
-    run_step inmod body_inmod
+    if [ -z "${GKI_OUT:-}" ]; then
+        log "4/7 in-tree modules (refreshes Module.symvers)"
+        run_step inmod body_inmod
+    else
+        log_raw "4/7 skipped: in-tree modules come from the GKI build ($MOD_OUT)"
+    fi
 
     log "4b/7 out-of-tree modules (make M=, KBUILD_MODPOST_WARN=1)"
     run_step_poll ootmod ko_counter body_ootmod
@@ -757,7 +785,7 @@ body_wifimods() {
         [ "$1" = "--no-chain" ] && { chain=0; shift; }
         dir="$1"; shift
         echo "### M=$dir $*"
-        make -C "$K" "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$OUT" ARCH=arm64 LLVM=1 \
+        make -C "$K" "${MAKE_CC[@]}" "${PAHOLE_OPT[@]}" O="$MOD_OUT" ARCH=arm64 LLVM=1 \
             KCONFIG_EXT_PREFIX="$M/" M="$dir" DEVICE_MODULES_PATH="$M" TOP="$M" \
             DEVCIE_MODULES_INCLUDE="$INC" KBUILD_MODPOST_WARN=1 \
             KBUILD_MODPOST_FAIL_ON_WARNINGS= \
@@ -946,14 +974,14 @@ body_stage() {
     #     mac80211, which in turn need rfkill and libarc4.
     local extra
     for extra in \
-        "$OUT/drivers/gpu/drm/display/drm_display_helper.ko" \
-        "$OUT/drivers/gpu/drm/drm_dma_helper.ko" \
-        "$OUT/drivers/iio/buffer/industrialio-triggered-buffer.ko" \
-        "$OUT/drivers/iio/buffer/kfifo_buf.ko" \
-        "$OUT/net/rfkill/rfkill.ko" \
-        "$OUT/net/wireless/cfg80211.ko" \
-        "$OUT/lib/crypto/libarc4.ko" \
-        "$OUT/net/mac80211/mac80211.ko" ; do
+        "$MOD_OUT/drivers/gpu/drm/display/drm_display_helper.ko" \
+        "$MOD_OUT/drivers/gpu/drm/drm_dma_helper.ko" \
+        "$MOD_OUT/drivers/iio/buffer/industrialio-triggered-buffer.ko" \
+        "$MOD_OUT/drivers/iio/buffer/kfifo_buf.ko" \
+        "$MOD_OUT/net/rfkill/rfkill.ko" \
+        "$MOD_OUT/net/wireless/cfg80211.ko" \
+        "$MOD_OUT/lib/crypto/libarc4.ko" \
+        "$MOD_OUT/net/mac80211/mac80211.ko" ; do
         [ -f "$extra" ] && cp -f "$extra" "$MODDIR/" || true
     done
     # 6c. drop DWARF (official vendor modules ship stripped; 130MB -> ~25MB).
@@ -967,7 +995,7 @@ body_stage() {
     # Make sure the TEE trio is staged before depmod, so the metadata and
     #       the load order see them.  tee.ko lives in the kernel tree, the other
     #       two in the module tree.
-    [ -f "$OUT/drivers/tee/tee.ko" ] && cp -f "$OUT/drivers/tee/tee.ko" "$MODDIR/tee.ko"
+    [ -f "$MOD_OUT/drivers/tee/tee.ko" ] && cp -f "$MOD_OUT/drivers/tee/tee.ko" "$MODDIR/tee.ko"
     for _m in optee mtk_boot; do
         _src=$(find "$M" -name "$_m.ko" -print -quit 2>/dev/null)
         [ -n "$_src" ] && cp -f "$_src" "$MODDIR/$_m.ko"
@@ -1271,7 +1299,7 @@ body_bootdir() {
     # TIK5's boot/ holds the *uncompressed* arm64 Image (its first word is the
     # "b stext" branch, not 1f8b) - TIK5 gzips it itself when it packs boot.img.
     # So hand it Image, not Image.gz.
-    cp -f "$OUT/arch/arm64/boot/Image" "$BOOT_DIR/kernel"
+    cp -f "$MOD_OUT/arch/arm64/boot/Image" "$BOOT_DIR/kernel"
     # the overlay is ours; the BASE is not (see the DTS section in the header)
     cp -f "$WORK/dts/ares.dtbo"  "$BOOT_DIR/kernel_dtb"   # ARES board overlay
     # The shipped base DTB *is* this tree's mt6893.dtb (verified: its md5 equals
@@ -1342,6 +1370,10 @@ elif [ "$MODULES_ONLY" -eq 1 ]; then
     config
     modules
 else
+    if [ -n "${GKI_OUT:-}" ]; then
+        SKIP="${SKIP},KERNEL,DTS,"
+        log_raw "GKI mode: kernel + dts skipped, using $MOD_OUT"
+    fi
     config
     skip KERNEL  || kernel
     skip MODULES || modules
