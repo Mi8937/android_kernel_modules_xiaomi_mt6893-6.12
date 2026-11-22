@@ -351,6 +351,29 @@ int consys_hw_pwr_on(unsigned int curr_status, unsigned int on_radio)
 			return CONNINFRA_POWER_ON_D_DIE_FAIL;
 		}
 
+		/* [ares 6.18 fix] Explicitly wake up conn_infra before reading chipid.
+		 * On 6.18 the pm_runtime_get_sync() done by
+		 * consys_conninfra_on_power_ctrl() does not bring up the AP2CONN
+		 * AXI sleep protect (0x18060184[5] stays 1, WAKEUP_TOP stays 0),
+		 * so consys_polling_chipid_mt6893() reads 0x18001000 with the
+		 * on-domain asleep -> synchronous external abort (96000010).
+		 * consys_conninfra_wakeup_mt6893() writes 0x180601a0=1 and polls
+		 * 0x18060184[5]->0 with pure register ops (no genpd dependency),
+		 * which is exactly the missing step.  This is a no-op on 6.12 where
+		 * pm_runtime already opened the AXI path.
+		 */
+		if (consys_hw_ops->consys_plt_conninfra_wakeup) {
+			ret = _consys_hw_conninfra_wakeup();
+			if (ret) {
+				pr_err("[%s] wakeup conninfra before chipid fail, ret=%d\n",
+					__func__, ret);
+				_consys_hw_pwr_on_rollback(
+					CONNINFRA_PWR_ON_CONNINFRA_HW_POWER_FAIL,
+					curr_status, next_status);
+				return CONNINFRA_POWER_ON_D_DIE_FAIL;
+			}
+		}
+
 		if (consys_hw_ops->consys_plt_polling_consys_chipid)
 			ret = consys_hw_ops->consys_plt_polling_consys_chipid();
 		if (ret) {
@@ -396,6 +419,12 @@ int consys_hw_pwr_on(unsigned int curr_status, unsigned int on_radio)
 			consys_hw_ops->consys_plt_low_power_setting(curr_status, next_status);
 		/* Enable low power mode */
 		pmic_mng_common_power_low_power_mode(1, curr_status, next_status);
+
+		/* [ares 6.18 fix] release the explicit wakeup taken before chipid
+		 * polling, so g_conninfra_wakeup_ref_cnt stays balanced.
+		 */
+		if (consys_hw_ops->consys_plt_conninfra_wakeup)
+			_consys_hw_conninfra_sleep();
 	} else {
 		ret = pmic_mng_common_power_ctrl(1, curr_status, next_status);
 		if (ret) {
