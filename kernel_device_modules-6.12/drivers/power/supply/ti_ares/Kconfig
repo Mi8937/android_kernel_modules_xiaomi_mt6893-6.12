@@ -9,4 +9,12 @@ config BQ2597X_CHARGE_PUMP
 	  BQ2597X is a div2 charge pump capable of delivering 8A charge current
 	  with very high efficiency.
 
+config PD_POLICY_MANAGER
+	tristate "Xiaomi USB PD policy manager for bq2597x"
+	depends on BQ2597X_CHARGE_PUMP
+	help
+	  Xiaomi usbpd-pm state machine.  Negotiates PPS APDO through the
+	  MediaTek PD adapter and drives the bq2597x dual charge pumps.
+	  Without this the phone stays at 5V even with a 67W PPS adapter.
+
 endmenu
