@@ -432,6 +432,7 @@ static int set_bus_protection(struct regmap *map, struct bus_prot *bp)
 	u32 sta_ofs = bp->sta_ofs;
 	u32 mask = bp->mask;
 	u32 ack_mask = bp->ack_mask;
+	bool ignore_ack = bp->ignore_clr_ack;
 	int retry = 0;
 	int ret = 0;
 
@@ -448,6 +449,17 @@ static int set_bus_protection(struct regmap *map, struct bus_prot *bp)
 
 		retry++;
 	}
+
+	/* ares: BUS_PROT_IGN entries carry no STA/ACK response by design
+	 * (that is what "IGN" means -- the matching clear path already
+	 * skips the ack for them).  Waiting for ack here can never succeed:
+	 * regmap_read_poll_timeout_atomic() busy-waits the full 1s in the
+	 * noirq suspend window with interrupts off, so the double-tap IRQ
+	 * is not serviced until it times out -> visible wakeup delay.
+	 * Skip the ack poll for these entries, exactly like clear does.
+	 */
+	if (ignore_ack)
+		return 0;
 
 	ret = regmap_read_poll_timeout_atomic(map, sta_ofs,
 			val, (val & ack_mask) == ack_mask,
