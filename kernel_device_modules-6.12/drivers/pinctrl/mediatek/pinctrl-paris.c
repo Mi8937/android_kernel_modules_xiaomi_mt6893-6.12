@@ -128,6 +128,19 @@ static int mtk_pinconf_get(struct pinctrl_dev *pctldev,
 	case PIN_CONFIG_SLEW_RATE:
 		err = mtk_hw_get_value(hw, desc, PINCTRL_PIN_REG_SR, &ret);
 		break;
+	case PIN_CONFIG_LEVEL:
+		/* 6.18 replaced PIN_CONFIG_OUTPUT with PIN_CONFIG_LEVEL for
+		 * output-high/output-low.  Check direction then read DO.
+		 */
+		err = mtk_hw_get_value(hw, desc, PINCTRL_PIN_REG_DIR, &ret);
+		if (err)
+			break;
+		if (!ret) {
+			err = -EINVAL;
+			break;
+		}
+		err = mtk_hw_get_value(hw, desc, PINCTRL_PIN_REG_DO, &ret);
+		break;
 	case PIN_CONFIG_INPUT_ENABLE:
 	case PIN_CONFIG_OUTPUT_ENABLE:
 		err = mtk_hw_get_value(hw, desc, PINCTRL_PIN_REG_DIR, &ret);
@@ -225,6 +238,20 @@ static int mtk_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
 		if (!hw->soc->bias_set_combo)
 			break;
 		err = hw->soc->bias_set_combo(hw, desc, 0, arg);
+		break;
+	case PIN_CONFIG_LEVEL:
+		/* 6.18 maps output-high/output-low to PIN_CONFIG_LEVEL
+		 * (PIN_CONFIG_OUTPUT was removed).  Drive DO then set DIR.
+		 * Without this case the config falls through to -ENOTSUPP
+		 * (-524), breaking e.g. AW8697 haptic (GPIO129 reset) probe
+		 * and touch (GPIO20) resume pinctrl switching.
+		 */
+		err = mtk_hw_set_value(hw, desc, PINCTRL_PIN_REG_DO, arg);
+		if (err)
+			break;
+
+		err = mtk_hw_set_value(hw, desc, PINCTRL_PIN_REG_DIR,
+				       MTK_OUTPUT);
 		break;
 	case PIN_CONFIG_OUTPUT_ENABLE:
 		err = mtk_hw_set_value(hw, desc, PINCTRL_PIN_REG_SMT,
