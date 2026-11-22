@@ -63,7 +63,6 @@ static int pmic_mng_unregister_device(void);
 
 const struct consys_platform_pmic_ops* consys_platform_pmic_ops = NULL;
 #if COMMON_KERNEL_PMIC_SUPPORT
-static struct platform_device *g_pmic_pdev;
 struct regmap *g_regmap;
 struct regmap *g_regmap_mt6363;
 struct regmap *g_regmap_mt6373;
@@ -232,15 +231,10 @@ static void pmic_mng_get_regmap(struct platform_device *pdev)
 	}
 
 	pmic_pdev = of_find_device_by_node(pmic_node);
-	of_node_put(pmic_node);
 	if (!pmic_pdev) {
 		pr_info("get pmic_pdev fail\n");
 		return;
 	}
-
-	/* Keep the device for the late refresh below: the PMIC may still be
-	 * probing when conninfra initialises. */
-	g_pmic_pdev = pmic_pdev;
 
 	chip = dev_get_drvdata(&(pmic_pdev->dev));
 	if (!chip) {
@@ -249,31 +243,10 @@ static void pmic_mng_get_regmap(struct platform_device *pdev)
 	}
 
 	g_regmap = chip->regmap;
-	if (IS_ERR_OR_NULL(g_regmap)) {
+	if (IS_ERR_VALUE(g_regmap)) {
 		g_regmap = NULL;
 		pr_info("get regmap fail\n");
 	}
-}
-
-struct regmap *pmic_mng_refresh_regmap(void)
-{
-#if COMMON_KERNEL_PMIC_SUPPORT
-	struct mt6397_chip *chip;
-
-	if (g_regmap)
-		return g_regmap;
-
-	if (!g_pmic_pdev)
-		return NULL;
-
-	chip = dev_get_drvdata(&g_pmic_pdev->dev);
-	if (chip && !IS_ERR_OR_NULL(chip->regmap))
-		g_regmap = chip->regmap;
-
-	return g_regmap;
-#else
-	return NULL;
-#endif
 }
 #endif
 

@@ -98,7 +98,6 @@ extern struct regmap *g_regmap_mt6661;
 ********************************************************************************
 */
 
-struct regmap *pmic_mng_refresh_regmap(void);
 int pmic_mng_init(struct platform_device *pdev, struct conninfra_dev_cb* dev_cb, const struct conninfra_plat_data* plat_data);
 int pmic_mng_deinit(void);
 
