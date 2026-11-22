@@ -1200,6 +1200,211 @@ struct charger_device *get_charger_by_name(const char *name)
 
 }
 EXPORT_SYMBOL(get_charger_by_name);
+/* BQ2597x charge pump wrappers (ported from 4.19 ares) */
+int charger_dev_set_bus_protection(struct charger_device *chg_dev, int hvdcp3_type)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_bus_protection)
+		return chg_dev->ops->set_bus_protection(chg_dev, hvdcp3_type);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_bus_protection);
+
+int charger_dev_set_present(struct charger_device *chg_dev, bool present)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_present)
+		return chg_dev->ops->set_present(chg_dev, present);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_present);
+
+int charger_dev_get_present(struct charger_device *chg_dev, bool *present)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_present)
+		return chg_dev->ops->get_present(chg_dev, present);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_present);
+
+int charger_dev_set_bq_chg_done(struct charger_device *chg_dev, int enable)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_bq_chg_done)
+		return chg_dev->ops->set_bq_chg_done(chg_dev, enable);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_bq_chg_done);
+
+int charger_dev_get_bq_chg_done(struct charger_device *chg_dev, int *bq_chg_done)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_bq_chg_done)
+		return chg_dev->ops->get_bq_chg_done(chg_dev, bq_chg_done);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_bq_chg_done);
+
+int charger_dev_set_hv_charge_enable(struct charger_device *chg_dev, int enable)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_hv_charge_enable)
+		return chg_dev->ops->set_hv_charge_enable(chg_dev, enable);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_hv_charge_enable);
+
+int charger_dev_get_hv_charge_enable(struct charger_device *chg_dev, int *hv_chg_enable)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_hv_charge_enable)
+		return chg_dev->ops->get_hv_charge_enable(chg_dev, hv_chg_enable);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_hv_charge_enable);
+
+
+
+int charger_dev_set_chg_mode(struct charger_device *chg_dev, int mode)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_chg_mode)
+		return chg_dev->ops->set_chg_mode(chg_dev, mode);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_chg_mode);
+
+int charger_dev_get_chg_mode(struct charger_device *chg_dev, int *mode)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_chg_mode)
+		return chg_dev->ops->get_chg_mode(chg_dev, mode);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_chg_mode);
+
+int charger_dev_get_battery_present(struct charger_device *chg_dev, int *batt_pres)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_battery_present)
+		return chg_dev->ops->get_battery_present(chg_dev, batt_pres);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_battery_present);
+
+int charger_dev_get_vbus_present(struct charger_device *chg_dev, int *vbus_pres)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_vbus_present)
+		return chg_dev->ops->get_vbus_present(chg_dev, vbus_pres);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_vbus_present);
+
+int charger_dev_get_alarm_status(struct charger_device *chg_dev, int *alarm_status)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_alarm_status)
+		return chg_dev->ops->get_alarm_status(chg_dev, alarm_status);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_alarm_status);
+
+int charger_dev_get_fault_status(struct charger_device *chg_dev, int *fault_status)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_fault_status)
+		return chg_dev->ops->get_fault_status(chg_dev, fault_status);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_fault_status);
+
+int charger_dev_get_vbus_error_status(struct charger_device *chg_dev, int *vbus_error_status)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_vbus_error_status)
+		return chg_dev->ops->get_vbus_error_status(chg_dev, vbus_error_status);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_vbus_error_status);
+
+int charger_dev_get_reg_status(struct charger_device *chg_dev, int *reg_status)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_reg_status)
+		return chg_dev->ops->get_reg_status(chg_dev, reg_status);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_reg_status);
+
+int charger_dev_get_battery_temp(struct charger_device *chg_dev, int *batt_temp)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_battery_temp)
+		return chg_dev->ops->get_battery_temp(chg_dev, batt_temp);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_battery_temp);
+
+int charger_dev_get_bus_temp(struct charger_device *chg_dev, int *bus_temp)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_bus_temp)
+		return chg_dev->ops->get_bus_temp(chg_dev, bus_temp);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_bus_temp);
+
+int charger_dev_get_die_temp(struct charger_device *chg_dev, int *die_temp)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_die_temp)
+		return chg_dev->ops->get_die_temp(chg_dev, die_temp);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_die_temp);
+
+int charger_dev_set_bypass_mode_enable(struct charger_device *chg_dev, int bypass_en)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_bypass_enable)
+		return chg_dev->ops->set_bypass_enable(chg_dev, bypass_en);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_bypass_mode_enable);
+
+int charger_dev_get_bypass_mode_enable(struct charger_device *chg_dev, int *bypass_en)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->get_bypass_enable)
+		return chg_dev->ops->get_bypass_enable(chg_dev, bypass_en);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_bypass_mode_enable);
+
+
+
 
 static void __exit charger_class_exit(void)
 {

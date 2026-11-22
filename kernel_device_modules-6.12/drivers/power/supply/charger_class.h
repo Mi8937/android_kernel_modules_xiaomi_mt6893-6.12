@@ -230,6 +230,28 @@ struct charger_ops {
 	int (*get_usbid_stat)(struct charger_device *dev, u8 *status);
 #endif
 
+	/* BQ2597x charge pump ops (ported from 4.19 ares) */
+	int (*set_bus_protection)(struct charger_device *dev, int hvdcp3_type);
+	int (*set_present)(struct charger_device *dev, bool present);
+	int (*get_present)(struct charger_device *dev, bool *present);
+	int (*set_bq_chg_done)(struct charger_device *dev, int enable);
+	int (*get_bq_chg_done)(struct charger_device *dev, int *bq_chg_done);
+	int (*set_hv_charge_enable)(struct charger_device *dev, int enable);
+	int (*get_hv_charge_enable)(struct charger_device *dev, int *hv_chg_enable);
+	int (*set_bypass_enable)(struct charger_device *dev, int bypass_en);
+	int (*get_bypass_enable)(struct charger_device *dev, int *bypass_en);
+	int (*set_chg_mode)(struct charger_device *dev, int mode);
+	int (*get_chg_mode)(struct charger_device *dev, int *mode);
+	int (*get_battery_present)(struct charger_device *dev, int *batt_pres);
+	int (*get_vbus_present)(struct charger_device *dev, int *vbus_pres);
+	int (*get_alarm_status)(struct charger_device *dev, int *alarm_status);
+	int (*get_fault_status)(struct charger_device *dev, int *fault_status);
+	int (*get_vbus_error_status)(struct charger_device *dev, int *vbus_error_status);
+	int (*get_reg_status)(struct charger_device *dev, int *reg_status);
+	int (*get_battery_temp)(struct charger_device *dev, int *batt_temp);
+	int (*get_bus_temp)(struct charger_device *dev, int *bus_temp);
+	int (*get_die_temp)(struct charger_device *dev, int *die_temp);
+
 	/* Xiaomi charge-pump ops (ported from 5.10) */
 	int (*is_bypass_enabled)(struct charger_device *dev, bool *en);
 	int (*enable_bypass)(struct charger_device *dev, bool en);
@@ -277,6 +299,28 @@ static inline void *charger_get_data(
 extern int charger_dev_enable(struct charger_device *charger_dev, bool en);
 extern int charger_dev_is_enabled(struct charger_device *charger_dev, bool *en);
 extern int charger_dev_is_bypass_enabled(struct charger_device *charger_dev, bool *en);
+/* BQ2597x charge pump wrappers (ported from 4.19 ares) */
+extern int charger_dev_set_bus_protection(struct charger_device *charger_dev, int hvdcp3_type);
+extern int charger_dev_set_present(struct charger_device *charger_dev, bool present);
+extern int charger_dev_get_present(struct charger_device *charger_dev, bool *present);
+extern int charger_dev_set_bq_chg_done(struct charger_device *charger_dev, int enable);
+extern int charger_dev_get_bq_chg_done(struct charger_device *charger_dev, int *bq_chg_done);
+extern int charger_dev_set_hv_charge_enable(struct charger_device *charger_dev, int enable);
+extern int charger_dev_get_hv_charge_enable(struct charger_device *charger_dev, int *hv_chg_enable);
+extern int charger_dev_set_bypass_mode_enable(struct charger_device *charger_dev, int bypass_en);
+extern int charger_dev_get_bypass_mode_enable(struct charger_device *charger_dev, int *bypass_en);
+extern int charger_dev_set_chg_mode(struct charger_device *charger_dev, int mode);
+extern int charger_dev_get_chg_mode(struct charger_device *charger_dev, int *mode);
+extern int charger_dev_get_battery_present(struct charger_device *charger_dev, int *batt_pres);
+extern int charger_dev_get_vbus_present(struct charger_device *charger_dev, int *vbus_pres);
+extern int charger_dev_get_alarm_status(struct charger_device *charger_dev, int *alarm_status);
+extern int charger_dev_get_fault_status(struct charger_device *charger_dev, int *fault_status);
+extern int charger_dev_get_vbus_error_status(struct charger_device *charger_dev, int *vbus_error_status);
+extern int charger_dev_get_reg_status(struct charger_device *charger_dev, int *reg_status);
+extern int charger_dev_get_battery_temp(struct charger_device *charger_dev, int *batt_temp);
+extern int charger_dev_get_bus_temp(struct charger_device *charger_dev, int *bus_temp);
+extern int charger_dev_get_die_temp(struct charger_device *charger_dev, int *die_temp);
+
 extern int charger_dev_cp_get_bypass_support(struct charger_device *charger_dev, bool *en);
 extern int charger_dev_cp_reset_check(struct charger_device *charger_dev);
 extern int charger_dev_cp_init_check(struct charger_device *charger_dev);

@@ -91,3 +91,6 @@ endif
 mtk_battery_manager-objs := mtk-battery-manager.o mtk_battery_interface.o
 mt6359p_battery-objs := mtk_battery.o mtk_battery_algo.o mtk_battery_coulomb_service.o mtk_battery_daemon.o mtk_battery_interface.o mt6359p-gauge.o
 obj-$(CONFIG_BATTERY_MT6359P) += mtk_battery_manager.o mt6359p_battery.o
+
+# ares: TI bq2597x dual charge-pump fast charging (ported from 4.19)
+obj-$(CONFIG_BQ2597X_CHARGE_PUMP) += ti_ares/

@@ -357,4 +357,6 @@ config XM_QC_MANAGER
 	  Say no if not using qc_cp_manager contral qc adapter charging driver.
 
 
+source "$(KCONFIG_EXT_PREFIX)drivers/power/supply/ti_ares/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)drivers/power/supply/ufcs/Kconfig"
