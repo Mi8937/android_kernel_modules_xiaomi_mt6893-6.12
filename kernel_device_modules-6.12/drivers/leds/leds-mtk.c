@@ -385,9 +385,11 @@ static int mtk_set_hw_brightness(struct mt_led_data *led_dat, int brightness,
 		brightness = max(brightness, led_dat->conf.min_hw_brightness);
 	}
 
+	/* The panel only latches a backlight level on an actual DCS write, so
+	 * do not skip a same-level request just because hw_brightness matches.
+	 */
 	if (params_flag == (1 << SET_BACKLIGHT_LEVEL) &&
-		(led_dat->conf.led_type == LED_TYPE_ATOMIC ||
-		brightness == led_dat->hw_brightness))
+		led_dat->conf.led_type == LED_TYPE_ATOMIC)
 		return ret;
 	pr_debug("set hw brightness(%s): %d -> %d",
 		led_dat->conf.cdev.name, led_dat->hw_brightness, brightness);
@@ -458,9 +460,10 @@ static int mtk_set_brightness(struct led_classdev *led_cdev,
 		led_dat->mtk_conn_id_get(led_dat, led_dat->desp.index);
 	}
 
-	if (led_dat->last_brightness == brightness)
-		return 0;
-
+	/* Always program the panel even for an unchanged level. The panel's
+	 * DCS backlight path only latches a new level on a write, so skipping
+	 * a same-value request leaves the backlight stale after wake-up.
+	 */
 	led_dat->last_brightness = brightness;
 
 	trans_level = brightness_maptolevel(led_conf, brightness);
