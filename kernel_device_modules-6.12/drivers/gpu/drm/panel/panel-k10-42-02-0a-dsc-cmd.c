@@ -1615,7 +1615,16 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 	if (!cb)
 		return -1;
 	pr_info("%s %d %d %d\n", __func__, level, bl_tb[1], bl_tb[2]);
-	cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	/* This panel latches a new backlight level only after repeated DCS
+	 * writes. A single write (e.g. the one issued right after resume)
+	 * leaves the panel at its previous level. Send the level a few times
+	 * so it is always committed.
+	 */
+	{
+		int i;
+		for (i = 0; i < 3; i++)
+			cb(dsi, handle, bl_tb, ARRAY_SIZE(bl_tb));
+	}
 	return 0;
 }
 
