@@ -1606,19 +1606,6 @@ static int lcm_setbacklight_cmdq(void *dsi, dcs_write_gce cb,
 {
 	pr_debug("lcm_setbacklight_cmdq enter\n");
 	char bl_tb[] = {0x51, 0x07, 0xff};
-
-	/*
-	 * never let the panel backlight be switched off.  TWRP blanks the
-	 * screen on boot (TW_SCREEN_BLANK_ON_BOOT) by writing brightness 0 right
-	 * after it has drawn its UI, and it never restores it, so the display
-	 * stayed dark although the DSI stream and the framebuffer were fine.
-	 * Clamp a zero request to full brightness instead.
-	 */
-	if (level == 0) {
-		pr_info("%s: brightness 0 requested, keeping panel lit\n", __func__);
-		level = 2047;
-	}
-
 	if (level) {
 		bl_tb0[1] = (level >> 8) & 0xFF;
 		bl_tb0[2] = level & 0xFF;
