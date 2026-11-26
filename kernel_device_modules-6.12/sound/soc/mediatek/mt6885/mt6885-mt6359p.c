@@ -34,6 +34,12 @@ static struct snd_soc_codec_conf cs35l41_codec_conf[] = {
 		.name_prefix = "RCV",
 	},
 };
+/* the base device tree carries vendor phandles that do not match the
+ * rebuilt codec nodes; bind the two amplifiers by their component names. */
+static struct snd_soc_dai_link_component cs35l41_dai_components[] = {
+	{ .name = "speaker_amp.7-0040", .dai_name = "cs35l41-pcm", },
+	{ .name = "speaker_amp.7-0042", .dai_name = "cs35l41-pcm", },
+};
 extern const struct snd_soc_ops cirrus_amp_ops;
 extern int cs35l41_snd_init(struct snd_soc_pcm_runtime *rtd);
 #endif
@@ -1462,20 +1468,22 @@ static int mt6885_mt6359p_dev_probe(struct platform_device *pdev)
 		if (!dai_link->platforms->name)
 			dai_link->platforms->of_node = platform_node;
 
-		if (!strcmp(dai_link->name, "Speaker Codec")) {
-			ret = snd_soc_of_get_dai_link_codecs(
-						&pdev->dev, spk_node, dai_link);
-			if (ret < 0) {
-				dev_err(&pdev->dev,
-					"Speaker Codec get_dai_link fail: %d\n", ret);
-				return -EINVAL;
+		if (!strcmp(dai_link->name, "Speaker Codec") ||
+		    !strcmp(dai_link->name, "Speaker Codec Ref")) {
+#if IS_ENABLED(CONFIG_SND_SOC_CS35L41)
+			if (mtk_spk_get_type() == MTK_SPK_CS_CS35L41) {
+				dai_link->codecs = cs35l41_dai_components;
+				dai_link->num_codecs =
+					ARRAY_SIZE(cs35l41_dai_components);
+				continue;
 			}
-		} else if (!strcmp(dai_link->name, "Speaker Codec Ref")) {
+#endif
 			ret = snd_soc_of_get_dai_link_codecs(
 						&pdev->dev, spk_node, dai_link);
 			if (ret < 0) {
 				dev_err(&pdev->dev,
-					"Speaker Codec Ref get_dai_link fail: %d\n", ret);
+					"%s get_dai_link fail: %d\n",
+					dai_link->name, ret);
 				return -EINVAL;
 			}
 		}
