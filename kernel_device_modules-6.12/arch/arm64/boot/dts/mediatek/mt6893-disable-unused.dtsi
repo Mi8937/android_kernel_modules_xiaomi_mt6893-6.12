@@ -167,6 +167,9 @@
 
 	disable-unused-clk-audiosys {
 		compatible = "mediatek,clk-disable-unused";
+		/* The audio front-end probe reads AFE registers early; forcing the
+		 * audsys gates off here makes that MMIO access raise an SError. */
+		status = "disabled";
 		clocks =
 			<&audio_clk CLK_AUDSYS_AFE>,
 			<&audio_clk CLK_AUDSYS_22M>,
