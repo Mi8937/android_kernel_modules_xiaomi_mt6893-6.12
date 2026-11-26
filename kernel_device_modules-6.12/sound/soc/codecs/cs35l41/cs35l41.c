@@ -2631,3 +2631,6 @@ err:
 MODULE_DESCRIPTION("ASoC CS35L41 driver");
 MODULE_AUTHOR("David Rhodes, Cirrus Logic Inc, <david.rhodes@cirrus.com>");
 MODULE_LICENSE("GPL");
+
+/* the bus probes call into the core codec driver */
+EXPORT_SYMBOL_GPL(cs35l41_probe);
