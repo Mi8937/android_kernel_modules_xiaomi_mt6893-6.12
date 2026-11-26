@@ -952,3 +952,12 @@ const struct cs35l41_otp_map_element_t
 };
 
 MODULE_LICENSE("GPL");
+
+
+/* These live in the tables module but are consumed by the codec and bus
+ * modules; export them so the three objects can resolve across modules. */
+EXPORT_SYMBOL_GPL(cs35l41_reg);
+EXPORT_SYMBOL_GPL(cs35l41_readable_reg);
+EXPORT_SYMBOL_GPL(cs35l41_precious_reg);
+EXPORT_SYMBOL_GPL(cs35l41_volatile_reg);
+EXPORT_SYMBOL_GPL(cs35l41_otp_map_map);
