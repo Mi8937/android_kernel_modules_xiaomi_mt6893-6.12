@@ -1486,6 +1486,15 @@ static int rt_regmap_check(struct rt_regmap_device *rd)
 	return 0;
 }
 
+/* device_register() requires a release callback: without one the kernel
+ * WARNs on every unregister and, on failure paths, leaves the object alive. */
+static void rt_regmap_dev_release(struct device *dev)
+{
+	struct rt_regmap_device *rd = container_of(dev, struct rt_regmap_device, dev);
+
+	kfree(rd);
+}
+
 struct rt_regmap_device *rt_regmap_device_register_ex
 			(struct rt_regmap_properties *props,
 			 struct rt_regmap_fops *rops,
@@ -1526,6 +1535,7 @@ struct rt_regmap_device *rt_regmap_device_register_ex
 		goto out;
 	}
 
+	rd->dev.release = rt_regmap_dev_release;
 	dev_set_name(&rd->dev, "rt_regmap_%s", rd->props.name);
 	ret = device_register(&rd->dev);
 	if (ret) {
@@ -1535,12 +1545,12 @@ struct rt_regmap_device *rt_regmap_device_register_ex
 
 	rd->err_msg = devm_kzalloc(&rd->dev, ERR_MSG_SIZE, GFP_KERNEL);
 	if (!rd->err_msg)
-		goto err_msgalloc;
+		goto err_post_register;
 
 	ret = rt_regmap_cache_init(rd);
 	if (ret < 0) {
 		pr_notice("%s init fail(%d)\n", __func__, ret);
-		goto err_cacheinit;
+		goto err_post_register;
 	}
 
 	for (i = 0; i <= 3; i++)
@@ -1579,9 +1589,10 @@ err_create_general_debug:
 	debugfs_remove_recursive(rd->rt_den);
 err_debug:
 #endif /* CONFIG_DEBUG_FS */
-err_cacheinit:
-err_msgalloc:
+err_post_register:
+	/* device is registered: release callback frees rd */
 	device_unregister(&rd->dev);
+	return NULL;
 out:
 	kfree(rd);
 	return NULL;
@@ -1599,8 +1610,8 @@ void rt_regmap_device_unregister(struct rt_regmap_device *rd)
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 	debugfs_remove_recursive(rd->rt_den);
 #endif /* CONFIG_DEBUG_FS */
+	/* rd is freed by the device release callback triggered by unregister */
 	device_unregister(&rd->dev);
-	kfree(rd);
 }
 EXPORT_SYMBOL(rt_regmap_device_unregister);
 
