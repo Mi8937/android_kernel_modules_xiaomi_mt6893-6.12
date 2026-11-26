@@ -9,9 +9,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
  */
 
+#include <linux/module.h>
 #include "cs35l41.h"
 
 const struct reg_default cs35l41_reg[CS35L41_MAX_CACHE_REG] = {
@@ -950,3 +950,5 @@ const struct cs35l41_otp_map_element_t
 		.word_offset = 2,
 	},
 };
+
+MODULE_LICENSE("GPL");

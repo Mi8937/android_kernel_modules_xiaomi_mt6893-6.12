@@ -911,18 +911,14 @@ static void wm_adsp2_init_debugfs(struct wm_adsp *dsp,
 	if (!root)
 		goto err;
 
-	if (!debugfs_create_bool("booted", S_IRUGO, root, &dsp->booted))
-		goto err;
+	debugfs_create_bool("booted", S_IRUGO, root, &dsp->booted);
 
-	if (!debugfs_create_bool("running", S_IRUGO, root, &dsp->running))
-		goto err;
+	debugfs_create_bool("running", S_IRUGO, root, &dsp->running);
 
-	if (!debugfs_create_x32("fw_id", S_IRUGO, root, &dsp->fw_id))
-		goto err;
+	debugfs_create_x32("fw_id", S_IRUGO, root, &dsp->fw_id);
 
-	if (!debugfs_create_x32("fw_version", S_IRUGO, root,
-				&dsp->fw_id_version))
-		goto err;
+	debugfs_create_x32("fw_version", S_IRUGO, root,
+				&dsp->fw_id_version);
 
 	for (i = 0; i < ARRAY_SIZE(wm_adsp_debugfs_fops); ++i) {
 		if (!debugfs_create_file(wm_adsp_debugfs_fops[i].name,
@@ -1135,10 +1131,6 @@ static const struct soc_enum wm_adsp_fw_enum[] = {
 	SOC_ENUM_SINGLE(0, 4, ARRAY_SIZE(wm_adsp_fw_text), wm_adsp_fw_text),
 	SOC_ENUM_SINGLE(0, 5, ARRAY_SIZE(wm_adsp_fw_text), wm_adsp_fw_text),
 	SOC_ENUM_SINGLE(0, 6, ARRAY_SIZE(wm_adsp_fw_text), wm_adsp_fw_text),
-};
-static const char *wm_adsp_block_bypass_text[2] = {"Off", "On"};
-static const struct soc_enum wm_adsp_block_bypass_enum[] = {
-	SOC_ENUM_SINGLE(0, 0, ARRAY_SIZE(wm_adsp_block_bypass_text), wm_adsp_block_bypass_text),
 };
 const struct snd_kcontrol_new wm_adsp_fw_controls[] = {
 	SOC_ENUM_EXT("DSP1 Firmware", wm_adsp_fw_enum[0],
@@ -3272,11 +3264,11 @@ static int wm_adsp_load_coeff(struct wm_adsp *dsp)
 			break;
 		case WMFW_HALO_PM_PACKED:
 			burst_multiple += 8; /* plus the 8 below yields 20 */
-			/* fall through */
+			fallthrough;
 		case WMFW_HALO_XM_PACKED:
 		case WMFW_HALO_YM_PACKED:
 			burst_multiple += 8; /* yields 12 */
-			/* fall through */
+			fallthrough;
 		case WMFW_ADSP1_DM:
 		case WMFW_ADSP1_ZM:
 		case WMFW_ADSP2_XM:

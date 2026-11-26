@@ -8,8 +8,8 @@
  * published by the Free Software Foundation.
  */
 
-#ifndef __CS35L41_H
-#define __CS35L41_H
+#ifndef __CIRRUS_CS35L41_PLATFORM_H
+#define __CIRRUS_CS35L41_PLATFORM_H
 
 struct classh_cfg {
 	bool classh_bst_override;
@@ -92,4 +92,4 @@ struct cs35l41_private {
 int cs35l41_probe(struct cs35l41_private *cs35l41,
 				struct cs35l41_platform_data *pdata);
 
-#endif /* __CS35L41_H */
+#endif /* __CIRRUS_CS35L41_PLATFORM_H */
