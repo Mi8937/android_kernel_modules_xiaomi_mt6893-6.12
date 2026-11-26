@@ -25,6 +25,19 @@
 #endif
 #include "../common/mtk-sp-spk-amp.h"
 
+#if IS_ENABLED(CONFIG_SND_SOC_CS35L41)
+/* the top amp drives the receiver; give it the RCV prefix the mixer map
+ * expects.  Names match the i2c7 nodes in xiaomi-mt6893-common.dtsi. */
+static struct snd_soc_codec_conf cs35l41_codec_conf[] = {
+	{
+		.dev_name = "speaker_amp.7-0042",
+		.name_prefix = "RCV",
+	},
+};
+extern const struct snd_soc_ops cirrus_amp_ops;
+extern int cs35l41_snd_init(struct snd_soc_pcm_runtime *rtd);
+#endif
+
 /*
  * if need additional control for the ext spk amp that is connected
  * after Lineout Buffer / HP Buffer on the codec, put the control in
@@ -1226,6 +1239,10 @@ static struct snd_soc_dai_link mt6885_mt6359p_dai_links[] = {
 		.no_pcm = 1,
 		.dpcm_playback = 1,
 		.ignore_suspend = 1,
+#if IS_ENABLED(CONFIG_SND_SOC_CS35L41)
+		.init = cs35l41_snd_init,
+		.ops = &cirrus_amp_ops,
+#endif
 		SND_SOC_DAILINK_REG(tdm),
 	},
 	{
@@ -1397,6 +1414,10 @@ static struct snd_soc_card mt6885_mt6359p_soc_card = {
 	.controls = mt6885_mt6359p_controls,
 	.num_controls = ARRAY_SIZE(mt6885_mt6359p_controls),
 	.dapm_widgets = mt6885_mt6359p_widgets,
+#if IS_ENABLED(CONFIG_SND_SOC_CS35L41)
+	.codec_conf = cs35l41_codec_conf,
+	.num_configs = ARRAY_SIZE(cs35l41_codec_conf),
+#endif
 	.num_dapm_widgets = ARRAY_SIZE(mt6885_mt6359p_widgets),
 	.dapm_routes = mt6885_mt6359p_routes,
 	.num_dapm_routes = ARRAY_SIZE(mt6885_mt6359p_routes),

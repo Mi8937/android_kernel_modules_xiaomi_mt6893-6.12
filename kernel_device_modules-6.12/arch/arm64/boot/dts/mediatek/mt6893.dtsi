@@ -8790,3 +8790,72 @@ cpus {
 };
 
 #include "trusty.dtsi"
+
+/* receiver switch: GPIO54 drives the top amp's rcv path */
+&pio {
+	rcv_gpio_hight: rcv_gpio_hight {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO54__FUNC_GPIO54>;
+			drive-strength = <2>;
+			bias-disable;
+			output-high;
+		};
+	};
+	rcv_gpio_low: rcv_gpio_low {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO54__FUNC_GPIO54>;
+			drive-strength = <2>;
+			bias-disable;
+			output-low;
+		};
+	};
+};
+
+/* Cirrus smart amplifiers on i2c7: bottom = speaker, top = receiver */
+&i2c7 {
+	status = "okay";
+	cs35l41_bottom: cs35l41@40 {
+		compatible = "cirrus,cs35l41";
+		#sound-dai-cells = <0>;
+		reg = <0x40>;
+		reset-gpio = <&pio 30 0>;
+		interrupt-parent = <&pio>;
+		interrupts = <31 IRQ_TYPE_LEVEL_LOW 31 0>;
+		irq-gpio = <&pio 31 0>;
+		cirrus,boost-peak-milliamp = <4500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <1>;
+		cirrus,gpio-config2 {
+			cirrus,gpio-src-select = <0x4>;
+			cirrus,gpio-output-enable;
+		};
+	};
+	cs35l41_top: cs35l41@42 {
+		compatible = "cirrus,cs35l41";
+		#sound-dai-cells = <0>;
+		reg = <0x42>;
+		reset-gpio = <&pio 30 0>;
+		interrupt-parent = <&pio>;
+		interrupts = <113 IRQ_TYPE_LEVEL_LOW 113 0>;
+		irq-gpio = <&pio 113 0>;
+		cirrus,boost-peak-milliamp = <4500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <1>;
+		cirrus,tuning-has-prefix;
+		pinctrl-names = "rcv_gpio_hight", "rcv_gpio_low";
+		pinctrl-0 = <&rcv_gpio_hight>;
+		pinctrl-1 = <&rcv_gpio_low>;
+		cirrus,gpio-config2 {
+			cirrus,gpio-src-select = <0x4>;
+			cirrus,gpio-output-enable;
+		};
+	};
+};
+
+&sound {
+	mediatek,speaker-codec {
+		sound-dai = <&cs35l41_bottom>, <&cs35l41_top>;
+	};
+};

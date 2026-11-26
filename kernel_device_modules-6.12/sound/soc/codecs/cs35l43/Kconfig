@@ -1,0 +1,4 @@
+config SND_SOC_CS35L43
+	tristate "Cirrus Logic CS35L43 amplifier"
+	depends on I2C || SPI_MASTER
+	default n

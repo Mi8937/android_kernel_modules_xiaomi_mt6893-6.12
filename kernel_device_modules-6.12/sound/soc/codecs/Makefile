@@ -39,3 +39,7 @@ obj-$(CONFIG_SND_SOC_AK7709)	+= ak7709/
 obj-$(CONFIG_SND_SOC_HFDA80X)	+= hfda80x/
 #obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6366)	+= snd-soc-mt6366.o
 obj-$(CONFIG_SND_SOC_FS16XX)    += fs18xx/
+# CS35L41_I2C / CS35L41_SPI / WM_ADSP all select SND_SOC_CS35L41, so one
+# entry is enough to descend; the sub-Makefile gates each object individually.
+obj-$(CONFIG_SND_SOC_CS35L41)       += cs35l41/
+obj-$(CONFIG_SND_SOC_CS35L43)       += cs35l43/
