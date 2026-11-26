@@ -281,6 +281,7 @@ static void adsp_exception_dump(struct adsp_exception_control *ctrl)
 		dump_flag = false;
 		pr_info("%s, bypass coredump, aee customer user mode", __func__);
 	}
+	(void)dump_flag; /* read only under CONFIG_MTK_AUDIODSP_DEBUG_SUPPORT */
 
 #if IS_ENABLED(CONFIG_MTK_AUDIODSP_DEBUG_SUPPORT)
 	if (dump_flag) {

@@ -27,6 +27,7 @@ obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6358)	+= snd-soc-mt6358.o
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6359)	+= snd-soc-mt6359.o
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6359P)	+= snd-soc-mt6359.o
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6359_ACCDET) += mt6359-accdet.o
+obj-$(CONFIG_SND_SOC_MT6359P_ACCDET) += mt6359p-accdet.o
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6660)	+= snd-soc-mt6660.o
 #obj-$(CONFIG_SND_SOC_MT6368)	+= snd-soc-mt6368.o
 #obj-$(CONFIG_SND_SOC_MT6681)	+= snd-soc-mt6681.o
@@ -43,3 +44,6 @@ obj-$(CONFIG_SND_SOC_FS16XX)    += fs18xx/
 # entry is enough to descend; the sub-Makefile gates each object individually.
 obj-$(CONFIG_SND_SOC_CS35L41)       += cs35l41/
 obj-$(CONFIG_SND_SOC_CS35L43)       += cs35l43/
+# machine ops (cs35l41_snd_init/cirrus_amp_ops) live under cs35l43 but are
+# used by the CS35L41 codec path; build that object for the CS35L41 config.
+obj-$(CONFIG_SND_SOC_CS35L41)       += cs35l43/

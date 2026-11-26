@@ -128,7 +128,7 @@ static int cirrus_amp_hw_params(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_card *card = rtd->card;
-	struct snd_soc_dai **codec_dais = rtd->codec_dais;
+	struct snd_soc_dai *codec_dai;
 	int ret=0, i;
 	unsigned int clk_freq,rate;
 	//unsigned int slot_mask;
@@ -149,7 +149,8 @@ static int cirrus_amp_hw_params(struct snd_pcm_substream *substream,
 		rate = params_rate(params);
 		clk_freq = rate * slot_width * slots;
 
-		for (i = 0; i < rtd->num_codecs; i++) {
+		for (i = 0; i < rtd->dai_link->num_codecs; i++) {
+			codec_dai = snd_soc_rtd_to_codec(rtd, i);
 		//2 slot config - bits 0 and 1 set for the first two slots
 		//	slot_mask = 0x0000FFFF >> (16 - slots);
 
@@ -162,21 +163,20 @@ static int cirrus_amp_hw_params(struct snd_pcm_substream *substream,
 		//		return ret;
 		//	}
 
-			ret = snd_soc_dai_set_fmt(codec_dais[i],
+			ret = snd_soc_dai_set_fmt(codec_dai,
 						SND_SOC_DAIFMT_DSP_A |
-						SND_SOC_DAIFMT_CBS_CFS |
+						SND_SOC_DAIFMT_CBC_CFC |
 						SND_SOC_DAIFMT_NB_NF);
 			if (ret != 0) {
-				dev_info(card->dev, "%s: cs35l43 Failed to set %s's fmt: ret = %d\n",
-					codec_dais[i]->name, ret);
+				dev_info(card->dev, "%s: cs35l43 failed to set fmt: ret = %d\n", __func__, ret);
 				return ret;
 			}
 
-			ret = snd_soc_component_set_sysclk(codec_dais[i]->component,
+			ret = snd_soc_component_set_sysclk(codec_dai->component,
 				0, 0,clk_freq,SND_SOC_CLOCK_IN);
 			if (ret < 0){
 				dev_info(card->dev," %s: cs35l43 set sysclk failed, err:%d\n",
-					codec_dais[i]->name, ret);
+					codec_dai->name, ret);
 				return ret ;
 			}
 		}
@@ -203,6 +203,10 @@ const struct snd_soc_ops cirrus_amp_ops = {
 	.hw_params = cirrus_amp_hw_params,
 	.shutdown = cirrus_amp_shutdown,
 };
+EXPORT_SYMBOL_GPL(cs35l41_snd_init);
 EXPORT_SYMBOL_GPL(cirrus_amp_ops);
 
 
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Cirrus amplifier machine operations");

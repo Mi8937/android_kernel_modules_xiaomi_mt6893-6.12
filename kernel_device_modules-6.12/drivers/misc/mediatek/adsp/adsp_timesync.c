@@ -44,7 +44,7 @@ static int arch_counter_get_width(void)
 	return clamp_val(ilog2(min_cycles - 1) + 1, 56, 64);
 }
 
-static u64 adsp_ts_tick_read(const struct cyclecounter *cc)
+static u64 adsp_ts_tick_read(struct cyclecounter *cc)
 {
 	return arch_timer_read_counter();
 }
