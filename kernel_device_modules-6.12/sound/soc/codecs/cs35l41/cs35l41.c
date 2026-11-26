@@ -1110,7 +1110,15 @@ static int cs35l41_main_amp_event(struct snd_soc_dapm_widget *w,
 #endif
 				break;
 			}
+#ifdef CONFIG_SND_SOC_CS35L41_ARES
+			/* The board firmware runs its CSPL engine continuously and
+			 * does not answer RESUME/PAUSE mailbox commands; the
+			 * amplifier still powers up via GLOBAL_EN.  Do not let an
+			 * unacknowledged mailbox roll the DAPM widget back. */
+			cs35l41_set_csplmboxcmd(cs35l41, mboxcmd);
+#else
 			ret = cs35l41_set_csplmboxcmd(cs35l41, mboxcmd);
+#endif
 		}
 		break;
 	case SND_SOC_DAPM_POST_PMD:
@@ -1125,7 +1133,15 @@ static int cs35l41_main_amp_event(struct snd_soc_dapm_widget *w,
 			} else {
 				mboxcmd = CSPL_MBOX_CMD_PAUSE;
 			}
+#ifdef CONFIG_SND_SOC_CS35L41_ARES
+			/* The board firmware runs its CSPL engine continuously and
+			 * does not answer RESUME/PAUSE mailbox commands; the
+			 * amplifier still powers up via GLOBAL_EN.  Do not let an
+			 * unacknowledged mailbox roll the DAPM widget back. */
+			cs35l41_set_csplmboxcmd(cs35l41, mboxcmd);
+#else
 			ret = cs35l41_set_csplmboxcmd(cs35l41, mboxcmd);
+#endif
 		}
 
 		regmap_update_bits(cs35l41->regmap, CS35L41_PWR_CTRL1,
