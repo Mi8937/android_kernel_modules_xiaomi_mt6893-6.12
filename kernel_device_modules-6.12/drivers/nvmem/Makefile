@@ -11,3 +11,8 @@
 # source file, hence the -y mapping (Kbuild composite rule).
 obj-m += nvmem_mtk-devinfo.o
 nvmem_mtk-devinfo-y := mtk-devinfo.o
+
+# the MT6359x PMIC efuse provides the pmic-hp-efuse nvmem cell consumed by
+# the MT6359 codec; without it the codec probe defers forever.
+obj-$(CONFIG_MT635X_EFUSE) += nvmem_mt635x-efuse.o
+nvmem_mt635x-efuse-y := mt635x-efuse.o
