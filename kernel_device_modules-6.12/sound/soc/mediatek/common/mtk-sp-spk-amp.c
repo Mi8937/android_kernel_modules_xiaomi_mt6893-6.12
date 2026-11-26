@@ -44,6 +44,9 @@
 
 static unsigned int mtk_spk_type;
 static int mtk_spk_i2s_out = MTK_SPK_I2S_3, mtk_spk_i2s_in = MTK_SPK_I2S_0;
+extern int cs35l41_i2c_probe(struct i2c_client *, const struct i2c_device_id *);
+extern int cs35l41_i2c_remove(struct i2c_client *);
+
 static struct mtk_spk_i2c_ctrl mtk_spk_list[MTK_SPK_TYPE_NUM] = {
 	[MTK_SPK_NOT_SMARTPA] = {
 		.codec_dai_name = "snd-soc-dummy-dai",
@@ -72,6 +75,14 @@ static struct mtk_spk_i2c_ctrl mtk_spk_list[MTK_SPK_TYPE_NUM] = {
 		.codec_name = "tfa98xx",
 	},
 #endif /* CONFIG_SND_SOC_TFA9874 */
+#if IS_ENABLED(CONFIG_SND_SOC_CS35L41)
+	[MTK_SPK_CS_CS35L41] = {
+		.i2c_probe = cs35l41_i2c_probe,
+		.i2c_remove = cs35l41_i2c_remove,
+		.codec_dai_name = "cs35l41-pcm",
+		.codec_name = "cs35l41",
+	},
+#endif
 };
 
 static int mtk_spk_i2c_probe(struct i2c_client *client)
@@ -391,6 +402,7 @@ MODULE_DEVICE_TABLE(i2c, mtk_spk_i2c_id);
 #ifdef CONFIG_OF
 static const struct of_device_id mtk_spk_match_table[] = {
 	{.compatible = "mediatek,speaker_amp",},
+	{.compatible = "cirrus,cs35l41",},
 	{},
 };
 MODULE_DEVICE_TABLE(of, mtk_spk_match_table);
