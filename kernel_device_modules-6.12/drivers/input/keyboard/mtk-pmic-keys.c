@@ -452,23 +452,6 @@ static irqreturn_t mtk_pmic_keys_release_irq_handler_thread(
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_MTK_DEBUG_KEY_PANIC
-/* r318 (ares): power key -> panic. Ported from 4.19 MTK6893/mt6893@5d22bbf.
- * GSI/TWRP stuck at logo with no reboot => no preloader window => cannot peek
- * ramoops. Pressing power now panics on purpose; MTK panic path resets the SoC
- * (warm reset, DRAM kept), so dmesg lands in ramoops and becomes peekable.
- * Bringup only - disable in production builds. */
-int mtk_debug_key_panic_enabled = 1;
-module_param(mtk_debug_key_panic_enabled, int, 0644);
-MODULE_PARM_DESC(mtk_debug_key_panic_enabled,
-		 "Enable power key panic debug feature (1=on, 0=off)");
-
-static void mtk_keys_panic_outmesg(void)
-{
-	panic("A panic hot restart has been triggered by power key");
-}
-#endif
-
 static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
 {
 	struct mtk_pmic_keys_info *info = data;
@@ -486,11 +469,6 @@ static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
 		key_deb &= info->regs->deb_mask;
 		pressed = !key_deb;
 	}
-
-#ifdef CONFIG_MTK_DEBUG_KEY_PANIC
-	if (pressed && mtk_debug_key_panic_enabled)
-		mtk_keys_panic_outmesg();
-#endif
 
 	input_report_key(info->keys->input_dev, info->keycode, pressed);
 	input_sync(info->keys->input_dev);
